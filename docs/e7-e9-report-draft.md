@@ -38,9 +38,10 @@ for blocking `t_halo` and 0.368 s for overlap `t_halo`, versus 0.302 s and
 blocking exchange, while overlap interior updates were 5.037 s for 16 ranks
 and 2.637 s for 32 ranks. Compute imbalance did not improve consistently:
 the overlap median was 1.090 at 32 ranks across two nodes and 1.139 on one
-node. Count-reduction maxima remained at or below 0.202 s. No rank-0 `perf`
-counter run was available in the completed campaign, so E9 is reported from
-the all-rank application timers rather than hardware-counter observations.
+node. Count-reduction maxima remained at or below 0.202 s. One rank-0 `perf`
+probe (job 43105) failed because `perf` was not present on the allocated node.
+E9 is therefore reported from the all-rank application timers rather than
+hardware-counter observations.
 
 ## 7. Optimization
 
