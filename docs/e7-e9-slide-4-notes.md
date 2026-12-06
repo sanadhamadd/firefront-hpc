@@ -1,24 +1,29 @@
 # Slide 4 · MPI halo exchange across nodes
 
-The editable slide shows completed E5 baseline data from
-`results/tables/e5_summary.csv`. The chart uses the medians of three
-blocking runs at 32 ranks × 1 thread, with blocks. Total loop and halo
-time are plotted side by side because each is a rank maximum and the two
-need not come from the same rank. The two-node allocation used 16 ranks
-per node. Update the chart to the completed E7 before/after comparison
-and revise the final line of the speaker notes once the SciTech data arrives.
+The editable slide shows the completed E7 before/after comparison from
+`results/tables/e7_summary.csv`. The chart compares blocking and overlap
+runtime at 32 ranks × 1 thread with block decomposition, using the median
+of five paired repetitions. One-node runs use haskell; two-node runs use
+haskell and julia with 16 ranks per node.
 
 ## Speaker notes · about 50 seconds
 
-At the same 32 MPI ranks, the blocking solver took 2.62 seconds on one node
-and 4.56 seconds across two nodes. The halo exchange rose from 0.29 seconds
-to 2.20 seconds. These timers include time spent waiting for neighbors, and
-the two nodes communicated over TCP. That made halo exchange the first
-place we looked for an improvement.
+The 32-rank, one-node blocking solver took 2.597 seconds; overlap took
+2.723 seconds, so overlap was 4.87% slower there. Across two nodes,
+blocking took 3.131 seconds and overlap took 2.690 seconds, a 14.07%
+reduction. The paired runs were performed in the same allocation.
+
+At 32 ranks across two nodes, blocking halo time was 0.897 seconds and
+overlap wait time was 0.359 seconds. Across the complete verified sweep,
+overlap did not improve every configuration: it helped at 8 ranks on both
+one and two nodes, at 16 ranks across two nodes, and at 32 ranks across two
+nodes. These timers include waiting for neighbours and the two nodes used
+TCP, so they also capture communication and placement effects.
 
 The overlap mode posts the row exchange and computes the interior while
 those messages are in flight. It then finishes the row exchange, forwards
 the corner values with the columns, and updates the boundary. Both modes
-must pass the same checksum before we time them on a shared allocation.
-The paired SciTech timings are pending. The comparison will tell us whether
-the change saves time across the whole run.
+passed the same checksum (`0xb8683c550fa95bd6`) before timing. The result
+shows that overlap is valuable across nodes, but it is not a universal
+speedup: posting and boundary work can offset savings within a one-node
+allocation.

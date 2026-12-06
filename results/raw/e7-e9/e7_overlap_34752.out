@@ -1,0 +1,59 @@
+PAIR rep=1 profile=none commit=4bf2cd1 binary_sha=5585c85063acf15f96b6aa4b1865ba8be21807e9fe9567da492c47ae059b2bba transport=ob1/self,vader,tcp allocation=haskell
+MPI settings: OMPI_MCA_btl=self,vader,tcp OMPI_MCA_btl_vader_backing_directory=/tmp OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1 OMPI_MCA_plm_slurm_args=--external-launcher OMPI_MCA_pml=ob1 
+Compiler: gcc (GCC) 13.2.0
+MPI: mpirun (Open MPI) 4.1.6
+== node state (start) ==
+node: haskell
+time: 2026-11-22T04:25:46+01:00
+load: 6.23 6.49 6.25 3/7948 3611107
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     34752        cpu   self  R       0:02      8       8G haskell
+     34681        gpu  other  R       7:51      8      48G haskell
+     34650        gpu  other  R      55:50      8      48G haskell
+== resources of this job ==
+cpus usable: 8-11,264-267
+physcpubind: 8 9 10 11 264 265 266 267 
+nodebind: 0 
+membind: 0 1 
+NumCPUs=8
+TRES=cpu=4,mem=8G,node=1,billing=4
+TRES=cpu=8,mem=8G,node=1,billing=8
+Environment capture failed; continuing
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 0 --verify-only
+cpu-bind=MASK - haskell, task  0  0 [3611193]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3611194]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3611195]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3611196]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 4 rank(s) on 1 node(s), 1 thread(s), blocks
+VERIFY checksum=0xb8683c550fa95bd6
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 1 --verify-only
+cpu-bind=MASK - haskell, task  0  0 [3611421]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3611422]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3611423]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3611424]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 4 rank(s) on 1 node(s), 1 thread(s), blocks
+VERIFY checksum=0xb8683c550fa95bd6
+VERIFIED checksum=0xb8683c550fa95bd6
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 0
+cpu-bind=MASK - haskell, task  0  0 [3611622]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3611623]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3611624]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3611625]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 4 rank(s) on 1 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=4 threads=1 t_total=19.0244 cells_per_s=1.376e+09 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=4bf2cd1 compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=1 decomp=blocks px=2 py=2 overlap=0 t_halo=0.6593 t_compute=18.8355 t_reduce=0.0361 imbalance=1.012
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 1
+cpu-bind=MASK - haskell, task  0  0 [3611815]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3611816]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3611817]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3611818]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 4 rank(s) on 1 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=4 threads=1 t_total=17.9910 cells_per_s=1.455e+09 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=4bf2cd1 compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=1 decomp=blocks px=2 py=2 overlap=1 t_halo=0.2572 t_compute=17.8872 t_reduce=0.0295 imbalance=1.005 t_post=0.0153 t_wait=0.2430 t_interior=17.8302 t_boundary=0.0588
+== node state (end) ==
+node: haskell
+time: 2026-11-22T04:27:07+01:00
+load: 6.98 6.67 6.33 4/7967 3611961
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     34752        cpu   self  R       1:23      8       8G haskell
+     34681        gpu  other  R       9:12      8      48G haskell
+     34650        gpu  other  R      57:11      8      48G haskell
+PAIR COMPLETE

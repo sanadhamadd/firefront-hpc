@@ -1,0 +1,28 @@
+PAIR rep=1 profile=none commit=74f6071 binary_sha=313b88971c28716f16034c14e9e661593d8d4080b77ccddeadc7259e14de8086 transport=ob1/self,vader,tcp allocation=haskell,julia
+MPI settings: OMPI_MCA_btl=self,vader,tcp OMPI_MCA_btl_vader_backing_directory=/tmp OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1 OMPI_MCA_plm_slurm_args=--external-launcher OMPI_MCA_pml=ob1 
+Compiler: gcc (GCC) 13.2.0
+MPI: mpirun (Open MPI) 4.1.6
+== node state (start) ==
+node: haskell
+time: 2026-11-22T03:50:46+01:00
+load: 5.34 5.36 4.44 37/8016 3565793
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     34674        cpu  other  R       1:52      8      32G julia
+     34682        cpu  other  R      11:22      2       8G julia
+     34675        cpu  other  R      12:36      2       4G julia
+     34662        cpu  other  R      14:36     16      48G julia
+     34663        cpu  other  R      14:36     16      48G julia
+     34654        cpu  other  R      16:51      2       4G julia
+     30769        cpu  other  R    4:38:57      4       8G julia
+     34707        cpu   self  R       0:02     64       8G haskell,julia
+     34673        gpu  other  R       1:52      8      48G haskell
+     34650        gpu  other  R      20:50      8      48G haskell
+     32961        gpu  other  R   22:58:11     64     256G julia
+== resources of this job ==
+cpus usable: 8-23,264-279
+physcpubind: 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 264 265 266 267 268 269 270 271 272 273 274 275 276 277 278 279 
+nodebind: 0 
+membind: 0 1 
+NumCPUs=64
+TRES=cpu=32,mem=16G,node=2,billing=32
+TRES=cpu=64,mem=16G,node=2,billing=64

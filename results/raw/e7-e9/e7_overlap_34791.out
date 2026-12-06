@@ -1,0 +1,87 @@
+PAIR rep=3 profile=none commit=4bf2cd1 binary_sha=5585c85063acf15f96b6aa4b1865ba8be21807e9fe9567da492c47ae059b2bba transport=ob1/self,vader,tcp allocation=haskell,julia
+MPI settings: OMPI_MCA_btl=self,vader,tcp OMPI_MCA_btl_vader_backing_directory=/tmp OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1 OMPI_MCA_plm_slurm_args=--external-launcher OMPI_MCA_pml=ob1 
+Compiler: gcc (GCC) 13.2.0
+MPI: mpirun (Open MPI) 4.1.6
+== node state (start) ==
+node: haskell
+time: 2026-11-22T04:47:47+01:00
+load: 13.61 14.78 11.16 3/8057 3650012
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     34799        cpu  other  R       1:00     16      64G julia
+     34748        cpu  other  R      28:40      8      48G julia
+     34686        cpu  other  R      37:30      2       8G julia
+     34675        cpu  other  R    1:09:37      2       4G julia
+     30769        cpu  other  R    5:35:58      4       8G julia
+     34791        cpu   self  R       0:03     16       8G haskell,julia
+     34700        gpu  other  R       6:39      8      48G haskell
+     34650        gpu  other  R    1:17:51      8      48G haskell
+     32961        gpu  other  R   23:55:12     64     256G julia
+== resources of this job ==
+cpus usable: 8-11,264-267
+physcpubind: 8 9 10 11 264 265 266 267 
+nodebind: 0 
+membind: 0 1 
+NumCPUs=16
+TRES=cpu=8,mem=16G,node=2,billing=8
+TRES=cpu=16,mem=16G,node=2,billing=16
+Environment capture failed; continuing
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 0 --verify-only
+cpu-bind=MASK - haskell, task  0  0 [3650116]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3650117]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3650118]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3650119]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+cpu-bind=MASK - julia, task  4  0 [2908923]: mask 0x80000000000000000000000000000000000000000000000000000000000000008000000000 set
+cpu-bind=MASK - julia, task  5  1 [2908924]: mask 0x100000000000000000000000000000000000000000000000000000000000000010000000000 set
+cpu-bind=MASK - julia, task  6  2 [2908925]: mask 0x200000000000000000000000000000000000000000000000000000000000000020000000000 set
+cpu-bind=MASK - julia, task  7  3 [2908926]: mask 0x400000000000000000000000000000000000000000000000000000000000000040000000000 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 8 rank(s) on 2 node(s), 1 thread(s), blocks
+VERIFY checksum=0xb8683c550fa95bd6
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 1 --verify-only
+cpu-bind=MASK - haskell, task  0  0 [3650276]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3650277]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3650278]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3650279]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+cpu-bind=MASK - julia, task  4  0 [2909045]: mask 0x80000000000000000000000000000000000000000000000000000000000000008000000000 set
+cpu-bind=MASK - julia, task  5  1 [2909046]: mask 0x100000000000000000000000000000000000000000000000000000000000000010000000000 set
+cpu-bind=MASK - julia, task  6  2 [2909047]: mask 0x200000000000000000000000000000000000000000000000000000000000000020000000000 set
+cpu-bind=MASK - julia, task  7  3 [2909048]: mask 0x400000000000000000000000000000000000000000000000000000000000000040000000000 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 8 rank(s) on 2 node(s), 1 thread(s), blocks
+VERIFY checksum=0xb8683c550fa95bd6
+VERIFIED checksum=0xb8683c550fa95bd6
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 0
+cpu-bind=MASK - haskell, task  0  0 [3650416]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3650417]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3650418]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3650419]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+cpu-bind=MASK - julia, task  4  0 [2909183]: mask 0x80000000000000000000000000000000000000000000000000000000000000008000000000 set
+cpu-bind=MASK - julia, task  5  1 [2909184]: mask 0x100000000000000000000000000000000000000000000000000000000000000010000000000 set
+cpu-bind=MASK - julia, task  6  2 [2909185]: mask 0x200000000000000000000000000000000000000000000000000000000000000020000000000 set
+cpu-bind=MASK - julia, task  7  3 [2909186]: mask 0x400000000000000000000000000000000000000000000000000000000000000040000000000 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 8 rank(s) on 2 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=8 threads=1 t_total=10.8675 cells_per_s=2.408e+09 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=4bf2cd1 compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=2 decomp=blocks px=2 py=4 overlap=0 t_halo=2.1054 t_compute=10.0273 t_reduce=0.0481 imbalance=1.052
+command: srun --kill-on-bad-exit=1 --cpu-bind=verbose\,cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --decomp blocks --overlap 1
+cpu-bind=MASK - haskell, task  0  0 [3650560]: mask 0x1000000000000000000000000000000000000000000000000000000000000000100 set
+cpu-bind=MASK - haskell, task  1  1 [3650561]: mask 0x2000000000000000000000000000000000000000000000000000000000000000200 set
+cpu-bind=MASK - haskell, task  2  2 [3650562]: mask 0x4000000000000000000000000000000000000000000000000000000000000000400 set
+cpu-bind=MASK - haskell, task  3  3 [3650563]: mask 0x8000000000000000000000000000000000000000000000000000000000000000800 set
+cpu-bind=MASK - julia, task  4  0 [2909254]: mask 0x80000000000000000000000000000000000000000000000000000000000000008000000000 set
+cpu-bind=MASK - julia, task  5  1 [2909255]: mask 0x100000000000000000000000000000000000000000000000000000000000000010000000000 set
+cpu-bind=MASK - julia, task  6  2 [2909256]: mask 0x200000000000000000000000000000000000000000000000000000000000000020000000000 set
+cpu-bind=MASK - julia, task  7  3 [2909257]: mask 0x400000000000000000000000000000000000000000000000000000000000000040000000000 set
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 8 rank(s) on 2 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=8 threads=1 t_total=10.1990 cells_per_s=2.566e+09 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=4bf2cd1 compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=2 decomp=blocks px=2 py=4 overlap=1 t_halo=1.2271 t_compute=10.1252 t_reduce=0.4227 imbalance=1.065 t_post=0.0222 t_wait=1.2148 t_interior=10.0618 t_boundary=0.0672
+== node state (end) ==
+node: haskell
+time: 2026-11-22T04:48:37+01:00
+load: 10.34 13.72 10.98 3/8057 3650689
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     34799        cpu  other  R       1:50     16      64G julia
+     34748        cpu  other  R      29:30      8      48G julia
+     34686        cpu  other  R      38:20      2       8G julia
+     34675        cpu  other  R    1:10:27      2       4G julia
+     30769        cpu  other  R    5:36:48      4       8G julia
+     34791        cpu   self  R       0:53     16       8G haskell,julia
+     34700        gpu  other  R       7:29      8      48G haskell
+     34650        gpu  other  R    1:18:41      8      48G haskell
+     32961        gpu  other  R   23:56:02     64     256G julia
+PAIR COMPLETE
