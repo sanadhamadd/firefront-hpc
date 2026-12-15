@@ -1,6 +1,6 @@
 # FireFront-HPC: parallel wildfire spread simulation
 
-**Group 01 · Part 2 final report** — Sanad, Alicia, Alejandro, Khadeja, Rodrigo
+**Group 01 · Part 2 final report** — Sanad Hamad, Alejandro Serrano Sánchez, Alicia Mueller Reglero, Khadeja Nehad Adel Youssef Abdelazeem, Rodrigo Martínez Casau
 
 Repository: https://github.com/sanadhamadd/firefront-hpc (tag `v1.0-final`). Every number below comes from `results/tables/`; `REPRODUCE.md` lists the commands, modules and job scripts.
 
@@ -241,7 +241,7 @@ Speed-up is against the serial E1 median, 81.95 s. The fastest one-node CPU resu
 | OpenACC, same GPU | not measured | — | pragmas on that loop | NVIDIA compiler | the same bandwidth, if the compiler keeps the floating-point order |
 | OpenACC, 32 CPU cores | 13.13 s | 6.24× | the same source, no GPU | the NVIDIA compiler, no device | the multicore loop did not use the 32 cores well: slower than OpenMP (3.24 s) and than MPI (2.62 s) |
 
-The CPU table is already enough to see the shape of the problem. Past 32 cores on one node the gain is in the halo, not in more threads: hybrid is slightly slower than pure MPI. The only E10 number measured so far is OpenACC on 32 cores of haskell (jobs 36550, 36551, 36552, median of 3, min 13.07 s, max 13.24 s). It reproduces the serial checksum and is 6.24× faster than the serial 81.95 s, but it is five times slower than the best one-node CPU result, 2.62 s. `t_kernel` and `t_with_copies` are the same, because this run never leaves the CPU. The CUDA version builds and is checked against the serial checksum in the code, but it was never timed: the two Ada GPUs were taken while job 36548 waited, and the build through the course container (`cuda-exec`, merged on 15 Dec) came after our results freeze. Hypothesis 5 is therefore not tested. 
+The CPU table is already enough to see the shape of the problem. Past 32 cores on one node the gain is in the halo, not in more threads: hybrid is slightly slower than pure MPI. The only E10 number measured so far is OpenACC on 32 cores of haskell (jobs 36550, 36551, 36552, median of 3, min 13.07 s, max 13.24 s). It reproduces the serial checksum and is 6.24× faster than the serial 81.95 s, but it is five times slower than the best one-node CPU result, 2.62 s. `t_kernel` and `t_with_copies` are the same, because this run never leaves the CPU. The CUDA version is written with the same checksum gate, but it never ran on the cluster: the two Ada GPUs were taken while job 36548 waited, and the build through the course container (`cuda-exec`, merged on 15 Dec) came after our results freeze. Hypothesis 5 is therefore not tested. 
 
 ## 9. Conclusions
 

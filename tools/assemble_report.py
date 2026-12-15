@@ -75,7 +75,7 @@ e8 = e8.replace("The next step would be to balance the burning tiles over the ra
 s8 = read("rodrigo_section8.md")
 s8 = s8[s8.index("## 8."):]
 s8 = s8.replace("The two Ada GPUs were already taken; the CUDA build (job 36548) is queued until 26 Nov, so the CUDA row is not filled.",
-                "The CUDA version builds and is checked against the serial checksum in the code, but it was never timed: the two Ada GPUs were taken while job 36548 waited, and the build through the course container (`cuda-exec`, merged on 15 Dec) came after our results freeze. Hypothesis 5 is therefore not tested.")
+                "The CUDA version is written with the same checksum gate, but it never ran on the cluster: the two Ada GPUs were taken while job 36548 waited, and the build through the course container (`cuda-exec`, merged on 15 Dec) came after our results freeze. Hypothesis 5 is therefore not tested.")
 s8 = s8.replace("If the GPU queue does not run, OpenACC on 32 cores is the fallback, compared with the OpenMP row below.",
                 "Because the GPU queue did not run our CUDA job, OpenACC on 32 cores is the measured fallback.")
 s8 = s8.replace("Figures: `results/figures/e10_time.png` and `results/figures/e10_speedup.png`.", "")
@@ -91,7 +91,7 @@ One C code base runs serial, OpenMP, MPI, hybrid and GPU builds, and every timed
 
 head = """# FireFront-HPC: parallel wildfire spread simulation
 
-**Group 01 · Part 2 final report** — Sanad, Alicia, Alejandro, Khadeja, Rodrigo
+**Group 01 · Part 2 final report** — Sanad Hamad, Alejandro Serrano Sánchez, Alicia Mueller Reglero, Khadeja Nehad Adel Youssef Abdelazeem, Rodrigo Martínez Casau
 
 Repository: https://github.com/sanadhamadd/firefront-hpc (tag `v1.0-final`). Every number below comes from `results/tables/`; `REPRODUCE.md` lists the commands, modules and job scripts.
 """
