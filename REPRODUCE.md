@@ -28,7 +28,7 @@ Every `RESULT` line records the commit the binary was built from (`commit=`), so
 | E3, E4 (hybrid, weak scaling) | `ce2e211` | tag `v0.3-mpi` |
 | E7 (overlap), E9 (timers) | `90043ce` | merge of PR #3: `056af80` |
 | E8 (kernel optimisation: tile skipping) | `76221f5` | merge of PR #5; build job 35387 |
-| E8b (load balancing, `--rebalance`) | branch `sanad/rebalance` | not run on the cluster yet |
+| E8b (load balancing, `--rebalance`) | `71fad2a` | merge of PR #14; build job 46977 |
 | E10 (GPU) | `8cd5e4e` | merge of PR #8 |
 
 On 24 Nov 2026 the commit messages and author names on `main` were tidied up, which gave four commits new IDs. No file changed. The logs and the tables in `results/` keep the ID that was printed at run time:
@@ -192,7 +192,7 @@ Each MPI `RESULT` line ends with `rebalance= rebalances= rows_moved= t_rebalance
 
 This writes `e8b_summary.csv` and `e8b_rebalance.png` (run time and imbalance for the three settings). `plot_e8.py` and `make_plots.py` leave these runs out.
 
-Status: implemented and tested for correctness; not run on the cluster yet.
+Run on 15 Dec 2026 from `71fad2a` (build job 46977, quick build without the test suite; its rebalance check matched serial): jobs 46978–46981, one repetition each, all 12 runs gave `0xb8683c550fa95bd6`. Jobs 46973–46976 were cancelled before they started (the first build job failed to load the module).
 
 ### E10 – GPU port (CUDA, OpenACC)
 

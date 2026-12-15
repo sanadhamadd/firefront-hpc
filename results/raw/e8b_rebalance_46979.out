@@ -1,0 +1,39 @@
+mpicc: /cvmfs/software.eessi.io/versions/2023.06/software/linux/x86_64/amd/zen4/software/OpenMPI/4.1.6-GCC-13.2.0/bin/mpicc  mpirun: /cvmfs/software.eessi.io/versions/2023.06/software/linux/x86_64/amd/zen4/software/OpenMPI/4.1.6-GCC-13.2.0/bin/mpirun
+mpirun (Open MPI) 4.1.6
+MPI settings: OMPI_MCA_btl=self,vader,tcp OMPI_MCA_btl_vader_backing_directory=/tmp OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1 OMPI_MCA_plm_slurm_args=--external-launcher OMPI_MCA_pml=ob1 
+rep=1 tile=32 rebalance=25 ranks=16 nodes=1 nodelist=haskell
+== node state (start) ==
+node: haskell
+time: 2026-12-15T20:39:30+01:00
+load: 4.30 1.38 2.08 2/7396 3479132
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     46979        cpu   self  R       0:03     32       8G haskell
+== resources of this job ==
+cpus usable: 0-15,256-271
+physcpubind: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 256 257 258 259 260 261 262 263 264 265 266 267 268 269 270 271 
+nodebind: 0 
+membind: 0 1 
+NumCPUs=32
+TRES=cpu=16,mem=8G,node=1,billing=16
+TRES=cpu=32,mem=8G,node=1,billing=32
+== run: 16 ranks, --decomp blocks ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp blocks
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 16 rank(s) on 1 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=16 threads=1 t_total=0.2415 cells_per_s=1.084e+11 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=1 decomp=blocks px=4 py=4 overlap=0 t_halo=0.2081 t_compute=0.2265 t_reduce=0.0139 imbalance=2.536 skip_tiles=32 active_tiles=0.0111 rebalance=0 rebalances=0 rows_moved=0 t_rebalance=0.0000
+checksum ok
+== run: 16 ranks, --decomp strips ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp strips
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 16 rank(s) on 1 node(s), 1 thread(s), strips
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=16 threads=1 t_total=0.2005 cells_per_s=1.305e+11 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=1 decomp=strips px=1 py=16 overlap=0 t_halo=0.1669 t_compute=0.1910 t_reduce=0.0212 imbalance=2.116 skip_tiles=32 active_tiles=0.0110 rebalance=0 rebalances=0 rows_moved=0 t_rebalance=0.0000
+checksum ok
+== run: 16 ranks, --decomp strips --rebalance 25 ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp strips --rebalance 25
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 16 rank(s) on 1 node(s), 1 thread(s), strips
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=16 threads=1 t_total=0.3741 cells_per_s=6.995e+10 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=1 decomp=strips px=1 py=16 overlap=0 t_halo=0.1162 t_compute=0.1505 t_reduce=0.0513 imbalance=1.293 skip_tiles=32 active_tiles=0.0108 rebalance=25 rebalances=16 rows_moved=8559 t_rebalance=0.1369
+checksum ok
+== node state (end) ==
+node: haskell
+time: 2026-12-15T20:39:36+01:00
+load: 5.24 1.62 2.15 1/7415 3479513
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+     46979        cpu   self  R       0:09     32       8G haskell

@@ -1,0 +1,53 @@
+mpicc: /cvmfs/software.eessi.io/versions/2023.06/software/linux/x86_64/amd/zen4/software/OpenMPI/4.1.6-GCC-13.2.0/bin/mpicc  mpirun: /cvmfs/software.eessi.io/versions/2023.06/software/linux/x86_64/amd/zen4/software/OpenMPI/4.1.6-GCC-13.2.0/bin/mpirun
+mpirun (Open MPI) 4.1.6
+MPI settings: OMPI_MCA_btl=self,vader,tcp OMPI_MCA_btl_vader_backing_directory=/tmp OMPI_MCA_hwloc_base_use_hwthreads_as_cpus=1 OMPI_MCA_plm_slurm_args=--external-launcher OMPI_MCA_pml=ob1 
+rep=1 tile=32 rebalance=25 ranks=32 nodes=2 nodelist=haskell,julia
+== node state (start) ==
+node: haskell
+time: 2026-12-15T20:39:51+01:00
+load: 6.79 2.15 2.32 1/7430 3480649
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+   46125_4        cpu  other  R    3:10:27     48     128G julia
+     46827        cpu  other  R    3:12:14     24      48G julia
+     46981        cpu   self  R       0:03     64       8G haskell,julia
+     46820        gpu  other  R    3:14:00      8      48G julia
+     46956 interactive  other  R    1:04:31      2       4G julia
+     46983 interactive  other  R       0:39      2       4G julia
+     46965 interactive  other  R      46:26      2       4G julia
+     46814 interactive  other  R    3:21:31      2       4G julia
+== resources of this job ==
+cpus usable: 0-15,256-271
+physcpubind: 0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 256 257 258 259 260 261 262 263 264 265 266 267 268 269 270 271 
+nodebind: 0 
+membind: 0 1 
+NumCPUs=64
+TRES=cpu=32,mem=16G,node=2,billing=32
+TRES=cpu=64,mem=16G,node=2,billing=64
+== run: 32 ranks, --decomp blocks ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp blocks
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 32 rank(s) on 2 node(s), 1 thread(s), blocks
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=32 threads=1 t_total=0.2028 cells_per_s=1.290e+11 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=2 decomp=blocks px=4 py=8 overlap=0 t_halo=0.1809 t_compute=0.1634 t_reduce=0.0175 imbalance=3.477 skip_tiles=32 active_tiles=0.0111 rebalance=0 rebalances=0 rows_moved=0 t_rebalance=0.0000
+checksum ok
+== run: 32 ranks, --decomp strips ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp strips
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 32 rank(s) on 2 node(s), 1 thread(s), strips
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=32 threads=1 t_total=0.1612 cells_per_s=1.623e+11 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=2 decomp=strips px=1 py=32 overlap=0 t_halo=0.1373 t_compute=0.1240 t_reduce=0.0241 imbalance=2.640 skip_tiles=32 active_tiles=0.0107 rebalance=0 rebalances=0 rows_moved=0 t_rebalance=0.0000
+checksum ok
+== run: 32 ranks, --decomp strips --rebalance 25 ==
+command: srun --cpu-bind=cores ./build/firefront_mpi --nx 8192 --ny 8192 --steps 400 --seed 42 --ignitions 16 --overlap 0 --skip-tiles 32 --decomp strips --rebalance 25
+firefront mpi: 8192 x 8192 cells, 400 steps, seed 42, wind 6.0 m/s towards 0 deg, humidity 0.20, 32 rank(s) on 2 node(s), 1 thread(s), strips
+RESULT variant=mpi nx=8192 ny=8192 steps=400 seed=42 ranks=32 threads=1 t_total=0.4039 cells_per_s=6.480e+10 burning=18817 burnt=1267265 checksum=0xb8683c550fa95bd6 commit=71fad2a compiler=13.2.0 ignitions=16 places=cores humidity=0.2 nodes=2 decomp=strips px=1 py=32 overlap=0 t_halo=0.1795 t_compute=0.0891 t_reduce=0.0987 imbalance=1.405 skip_tiles=32 active_tiles=0.0106 rebalance=25 rebalances=16 rows_moved=16492 t_rebalance=0.2105
+checksum ok
+== node state (end) ==
+node: haskell
+time: 2026-12-15T20:39:57+01:00
+load: 7.04 2.28 2.36 1/7443 3481009
+     JOBID  PARTITION    WHO ST       TIME   CPUS MIN_MEMO NODELIST
+   46125_4        cpu  other  R    3:10:33     48     128G julia
+     46827        cpu  other  R    3:12:20     24      48G julia
+     46981        cpu   self  R       0:09     64       8G haskell,julia
+     46820        gpu  other  R    3:14:06      8      48G julia
+     46956 interactive  other  R    1:04:37      2       4G julia
+     46983 interactive  other  R       0:45      2       4G julia
+     46965 interactive  other  R      46:32      2       4G julia
+     46814 interactive  other  R    3:21:37      2       4G julia

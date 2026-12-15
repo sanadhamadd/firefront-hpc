@@ -1,0 +1,447 @@
+<!DOCTYPE html><html><head><meta charset='utf-8'><title>Group01_Part2_Final</title><style>
+@page { size: A4; margin: 16mm 15mm; }
+body { font-family: "Helvetica Neue", Arial, sans-serif; font-size: 9.1pt; line-height: 1.26; color: #111; }
+h1 { font-size: 16pt; margin: 0 0 4pt; } h2 { font-size: 12pt; margin: 10pt 0 3pt; border-bottom: 1px solid #bbb; }
+p { margin: 3pt 0 5pt; text-align: justify; } ul, ol { margin: 2pt 0 5pt 14pt; padding-left: 4pt; }
+table { border-collapse: collapse; font-size: 8.2pt; margin: 4pt 0 6pt; width: 100%; }
+th, td { border: 1px solid #ccc; padding: 1.5pt 4pt; vertical-align: top; } th { background: #f0f0f0; }
+code { font-family: Menlo, monospace; font-size: 8.4pt; }
+figure { margin: 5pt auto; text-align: center; break-inside: avoid; }
+img { max-width: 62%; max-height: 50mm; }
+figcaption { font-size: 8.2pt; color: #333; text-align: left; margin-top: 2pt; }
+.pb { break-before: page; }
+</style></head><body><h1>FireFront-HPC: parallel wildfire spread simulation</h1>
+<p><strong>Group 01 · Part 2 final report</strong> — Sanad, Alicia, Alejandro, Khadeja, Rodrigo</p>
+<p>Repository: https://github.com/sanadhamadd/firefront-hpc (tag <code>v1.0-final</code>). Every number below comes from <code>results/tables/</code>; <code>REPRODUCE.md</code> lists the commands, modules and job scripts.</p>
+<h2>1. Problem and motivation</h2>
+<p>FireFront-HPC simulates how a wildfire spreads across a landscape. Spain had one of its worst fire seasons in 2025, and fire-spread forecasts are only useful if they are both fine-grained and fast. Two things make the problem expensive. First, resolution: going from 100 m to 25 m cells multiplies the number of cells by 16, and because the fire needs about 4× more time steps to cover the same distance, the work for the same simulated time grows by about 64×. Second, uncertainty: wind and humidity are not known exactly, so a useful forecast runs hundreds of weather scenarios, not one.</p>
+<p>We model the fire as a cellular automaton on a raster grid. Its update is simple and local, like a stencil code, which makes it a clean test case for the HPC techniques of this course: thread parallelism, domain decomposition, halo exchange and the balance between computation and communication.</p>
+<p><strong>Size of the problem.</strong> Our test case is an 8192 × 8192 grid (67 million cells of 25 m, a 205 × 205 km area) for 400 time steps: about 27 billion cell updates and 0.67 GB of data. The serial program needs 82 s for it. All of Spain at 25 m would be about 8 × 10⁸ cells per scenario.</p>
+<p><strong>Expected challenges.</strong> (1) A halo exchange every step with small messages (one 8192-cell row is 8 KB), so latency and the choice of decomposition matter. (2) A branch-heavy kernel: each cell checks eight neighbours with data-dependent branches, which limits vectorisation. (3) Irregular work: the fire covers only a few percent of the grid. (4) Results must be identical for any number of threads or ranks, on a shared cluster where timings are noisy.</p>
+<p><strong>Success criteria</strong> (set in the proposal). Every parallel version reproduces the serial result bit for bit; all experiments can be rerun from <code>REPRODUCE.md</code>; the main bottleneck is explained with timer or counter evidence; and, as a performance goal, at least 60 % parallel efficiency on 32 cores.</p>
+<h2>2. Application architecture</h2>
+<p><strong>Model.</strong> Every cell holds a state byte (unburnt; burning for 1…B steps; or burnt), a fuel load and an elevation. At each step, every burning neighbour <em>d</em> of an unburnt cell contributes an ignition probability</p>
+<p>p_d = min(1, p₀ (1 − H) · fuel · f_wind,d / dist_d · f_slope,d),</p>
+<p>and the cell ignites with probability p = 1 − ∏_d (1 − p_d). Here H is the humidity, f_wind = exp(c_w V (cos θ − 1)) is largest when the fire spreads straight downwind (V is the wind speed, θ the angle between the wind and the direction of spread), and f_slope = exp(c_s Δh / (dist · cell size)) favours spread uphill. A burning cell burns for B = 3 steps and then burns out. Defaults: p₀ = 0.8, H = 0.2, wind 6 m/s towards the east, 25 m cells, and a three-cell river with no fuel that acts as a firebreak. Timed runs start the fire at 16 points placed from the seed (<code>--ignitions 16</code>), so that a meaningful part of the grid is active.</p>
+<figure><img src="../../docs/img/c_fire_front.png"><figcaption><b>Figure 1.</b> Output of the serial code (400 × 400 cells, one ignition, wind towards the east). The fire spreads mainly downwind and stops at the river (blue).</figcaption></figure>
+
+<p><strong>Algorithm.</strong> The update is <em>dense</em>: every cell is visited at every step, and the new state is written to a second buffer (double buffering), so the result does not depend on the order of the updates. The wind and slope factors are pre-computed in small tables, so the inner loop contains no <code>exp()</code> call. Far from the fire, a cell update reads one state byte and the fuel value (4 B) and writes one state byte, about 6 bytes per update; this count is used for the roofline bound in sections 4 and 6.</p>
+<p><strong>Reproducibility by design.</strong> Three choices make the result independent of how the grid is split. (1) Random numbers come from a SplitMix64 hash of (seed, global cell index, step) instead of a random-number stream, so each cell's random draw is the same whichever thread or rank updates it. (2) Fuel and elevation are smooth noise computed from the global cell position and the seed, so each process builds its own part of the landscape without reading a file. (3) The grid has a one-cell border, so the same update loop works for the whole grid or for one rank's block with halo cells. All builds use <code>-ffp-contract=off</code>, so the floating-point operations are the same in every version.</p>
+<p><strong>Verification.</strong> At the end of a run, the program computes a checksum: a wrapping 64-bit sum of a hash of (global cell index, final state) over all cells. The sum does not depend on the order of addition, so any split of the grid gives the same value if and only if every cell ends in the same state. Every parallel run must reproduce the serial checksum (<code>0xb8683c550fa95bd6</code> for the test case) before its time is used. <code>make test</code> also checks plausibility: the same seed gives the same result, burnt cells never decrease, a damp fire goes out, wind pushes the fire downwind and the fire does not cross the river. These are sanity checks, not a physical validation of the model.</p>
+<p><strong>Code structure.</strong> One C11 code base builds the serial, OpenMP and MPI + OpenMP versions (<code>make</code>, <code>make omp</code>, <code>make mpi</code>).</p>
+<table>
+<thead>
+<tr>
+<th>Component</th>
+<th>Role</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><code>params.c</code></td>
+<td>command-line options and defaults</td>
+</tr>
+<tr>
+<td><code>landscape.c</code></td>
+<td>synthetic fuel and elevation from global coordinates</td>
+</tr>
+<tr>
+<td><code>rules.h</code>, <code>rng.h</code></td>
+<td>wind/slope tables; hash-based random numbers</td>
+</tr>
+<tr>
+<td><code>sim.c</code></td>
+<td>state grids, the cell update, timers, checksum, snapshots</td>
+</tr>
+<tr>
+<td><code>decomp.c</code>, <code>halo.c</code></td>
+<td>MPI process grid and halo exchange (section 3)</td>
+</tr>
+<tr>
+<td><code>main.c</code></td>
+<td>time loop, warm-up, the <code>RESULT</code> line</td>
+</tr>
+</tbody>
+</table>
+<p>Each run prints one <code>RESULT key=value</code> line with the configuration, the timings, the checksum and the git commit. Python scripts in <code>tools/</code> parse these lines into CSV tables and plots. A NumPy prototype (<code>tools/prototype/</code>) was used to test the rules before the C code.</p>
+<h2>3. HPC implementation</h2>
+<p>One C11 code base builds every version: serial, OpenMP, MPI + OpenMP, CUDA and OpenACC (<code>make</code>, <code>make omp</code>, <code>make mpi</code>, <code>make cuda</code>, <code>make acc</code>). All CPU builds use <code>-O3 -march=native -ffp-contract=off</code>, so every version must give the serial checksum bit for bit.</p>
+<p><strong>Shared memory (OpenMP).</strong> The cell update is one loop over the rows with <code>#pragma omp parallel for schedule(static)</code>. Each step reads the old grid and writes the new one, so no two threads write the same cell and no locks or atomics are needed. The landscape is filled with the same schedule, so each page is first touched by the thread that later updates it. Threads are pinned one per core (<code>OMP_PROC_BIND=close</code>, <code>OMP_PLACES=cores</code>).</p>
+<p><strong>Distributed memory (MPI).</strong> The ranks form a Cartesian grid (<code>MPI_Cart_create</code>): <code>--decomp strips</code> cuts the grid into horizontal strips, <code>--decomp blocks</code> uses the near-square grid from <code>MPI_Dims_create</code>. Each rank allocates only its block plus a one-cell border and builds its landscape and random numbers from global coordinates (§2), so the split never changes the result. Edge neighbours are <code>MPI_PROC_NULL</code>. MPI runs with <code>MPI_THREAD_FUNNELED</code> and the OpenMP loop inside each rank, which gives the hybrid version (E3) without a second code path.</p>
+<p><strong>Halo exchange.</strong> Each rank needs the cells of its eight neighbours. To avoid diagonal messages the exchange has two phases of blocking <code>MPI_Sendrecv</code>: rows go north and south, then columns, including the halo rows just received, go west and east, so corners arrive through a side neighbour. Columns are sent with an <code>MPI_Type_vector</code>, without packing by hand.</p>
+<figure><img src="../../docs/img/halo_exchange.png"><figcaption><b>Figure 2.</b> Strips vs blocks: a strip rank exchanges two whole rows; a block rank exchanges four shorter edges in two phases (rows, then columns with the halo rows), so corners arrive without diagonal messages.</figcaption></figure>
+
+<p><strong>Global operations.</strong> The burnt area is summed with <code>MPI_Allreduce</code> only every 50 steps, because each reduction synchronises all ranks. The final checksum and counts take one more <code>MPI_Allreduce</code>; an optional picture is gathered on rank 0 with <code>MPI_Gatherv</code>.</p>
+<p><strong>Optimisations.</strong> Updating any rectangle of cells is one function, so the overlapped exchange (E7, <code>--overlap 1</code>) posts non-blocking messages, updates the interior, waits, then updates the boundary ring. Tile skipping (E8, <code>--skip-tiles T</code>) loops over T × T tiles and skips those with no fire nearby. Because that leaves the ranks holding the fire with most of the work, <code>--rebalance K</code> (E8b) moves the strip boundaries every K steps so each rank gets the same number of computed tiles; the rows that change owner go in one <code>MPI_Alltoallv</code> (§7). The GPU versions (§8) call the same cell function (<code>src/update.h</code>).</p>
+<p><strong>Timing.</strong> All ranks start the clock after a barrier at the end of a 10-step warm-up. Each rank times halo exchange, cell updates and reductions separately; the <code>RESULT</code> line reports the slowest rank and the compute imbalance (slowest over average). These timers are the profile of §6.</p>
+<p><strong>Correctness.</strong> <code>make test</code> checks the model and OpenMP with 1–8 threads against the serial checksum. <code>make test-mpi</code> checks that every cell has exactly one owner, the halo exchange including corners, and the checksum on 1–8 ranks with strips, blocks, uneven sizes, the hybrid build and <code>--rebalance</code>. On the cluster the build job runs both suites and every timed job checks its checksum before its time is used: all MPI runs gave <code>0xb8683c550fa95bd6</code> for 8192². Open MPI's default network layer (UCX) crashed at start-up on two nodes, so all MPI jobs use <code>ob1</code> with shared memory and TCP (§4).</p>
+<h2>4. Experimental methodology</h2>
+<p><strong>Cluster.</strong> All timed runs ran on the SciTech cluster through Slurm (<code>sbatch</code>/<code>srun</code>). We used two compute nodes: <em>haskell</em>, with 2 × AMD EPYC 9755 (Zen 5, 128 cores each, 2 hardware threads per core), and <em>julia</em>, with 2 × AMD EPYC 9745. Each socket is one NUMA domain, and its cores are grouped in 8-core chiplets that each have their own 32 MB L3 cache. The student QOS limits us to 64 CPUs, i.e. <strong>32 physical cores</strong>, at a time, so two-node runs use 2 × 16 cores.</p>
+<p><strong>Software.</strong> GCC 13.2.0 with <code>-O3 -march=native -ffp-contract=off</code>; Open MPI 4.1.6 built with the same GCC. Open MPI's default network layer (UCX) crashed at start-up in some two-node runs, so all MPI runs use the <code>ob1</code> layer with shared memory within a node and TCP between nodes, on one node too, so that all MPI timings use the same path.</p>
+<p><strong>Workload.</strong> Unless stated otherwise, every run uses the 8192 × 8192 grid, 400 steps, 16 ignition points and seed 42. The first 10 steps are an untimed warm-up, so 390 steps are timed.</p>
+<p><strong>Placement.</strong> OpenMP threads are pinned one per core (<code>OMP_PROC_BIND=close</code>, <code>OMP_PLACES=cores</code>) on one socket; MPI ranks are bound to cores (<code>srun --cpu-bind=cores</code>, <code>--hint=nomultithread</code>). Memory is initialised by the threads that use it (first touch); <code>numastat</code> confirmed that all pages were on the socket of our cores. One-node runs use haskell; two-node runs use haskell and julia.</p>
+<p><strong>Measurements.</strong> Wall time is measured with a monotonic clock around the timed steps; for MPI runs, after a barrier, and the reported time is that of the slowest rank. From it we derive:</p>
+<ul>
+<li><strong>speed-up</strong> = serial E1 median (81.95 s) / time, and <strong>parallel efficiency</strong> = speed-up / physical cores;</li>
+<li><strong>throughput</strong> in million cell updates per second (MCUPS);</li>
+<li>for MPI: the time in halo exchange, in cell updates and in reductions, each as the maximum over the ranks, and the <strong>compute imbalance</strong> (slowest rank's compute time / average);</li>
+<li><strong>weak-scaling efficiency</strong> = time on 1 core / time on N cores at constant cells per core;</li>
+<li><strong>memory bandwidth</strong> with the STREAM triad benchmark on the same 32 cores, used as a roofline bound (bandwidth / 6 B per update).</li>
+</ul>
+<p>Because phase maxima can come from different ranks, they cannot be added up to give the wall time. The halo time also includes time spent waiting for a slower neighbour.</p>
+<p><strong>Experiments.</strong></p>
+<table>
+<thead>
+<tr>
+<th>#</th>
+<th>Question</th>
+<th>Configurations</th>
+<th>Reps</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>E1</td>
+<td>Baseline</td>
+<td>serial, 1 core</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E2</td>
+<td>Strong scaling</td>
+<td>OpenMP 1–32 threads (+ 64 on hyper-threads); MPI 1–32 ranks</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E3</td>
+<td>Hybrid split</td>
+<td>32 cores as 8 × 4, 16 × 2, 32 × 1 ranks × threads; 1 and 2 nodes</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E4</td>
+<td>Weak scaling</td>
+<td>1024² cells per core on 1, 4, 16, 32 cores</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E5</td>
+<td>Sensitivity: decomposition</td>
+<td>strips vs blocks, 1–32 ranks, 1 and 2 nodes</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E6</td>
+<td>Sensitivity: grid size</td>
+<td>2048²–16384² at 32 threads, with and without fire spread</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E7</td>
+<td>Optimisation</td>
+<td>blocking vs overlapped halo exchange, 4–32 ranks, 1 and 2 nodes</td>
+<td>5 pairs</td>
+</tr>
+<tr>
+<td>E8</td>
+<td>Optimisation 2</td>
+<td>skip tiles with no fire (<code>--skip-tiles T</code>): serial, 32 threads, MPI 8–32 ranks; T = 8–128</td>
+<td>3</td>
+</tr>
+<tr>
+<td>E8b</td>
+<td>Load balancing</td>
+<td><code>--rebalance 25</code> vs fixed strips and blocks, with <code>--skip-tiles 32</code>, 8–32 ranks, 1 and 2 nodes</td>
+<td>1</td>
+</tr>
+<tr>
+<td>E9</td>
+<td>Profiling</td>
+<td>application and MPI timers in every run; <code>perf stat</code> attempted (not available on the nodes)</td>
+<td>—</td>
+</tr>
+<tr>
+<td>E10</td>
+<td>Additional technology</td>
+<td>OpenACC on 32 CPU cores vs best 32-core CPU run; CUDA built but not timed</td>
+<td>3</td>
+</tr>
+<tr>
+<td>—</td>
+<td>Memory bandwidth</td>
+<td>STREAM triad, 1–32 threads</td>
+<td>3</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Repetitions and noise.</strong> Each Slurm job runs one repetition, so repetitions get independent allocations, and every job is limited to 10 minutes. We report the median with the minimum and maximum. Our own timed jobs never ran at the same time (<code>--dependency=singleton</code>), but the partition lets other users' jobs share cores (<code>OverSubscribe=FORCE:2</code>) and this cannot be turned off; each job therefore logs the load and the other jobs on its node at the start and end. For E7, blocking and overlap run in the same allocation with alternating order, so both modes see the same conditions.</p>
+<p><strong>Limitations.</strong> (1) Slurm chooses which 32 cores a job gets; the first OpenMP jobs got cores 14–45, later ones 0–19 and 21–32, and chiplet boundaries then fall differently, so we only compare runs that used the same core set. (2) Two-node runs use TCP, not the faster UCX path, so they show a pessimistic communication cost. (3) The same two-node configuration (32 ranks, blocks) took 4.56 s in the E5 campaign and 3.13–3.14 s in the later E3 and E7 campaigns, with the same MPI code and transport. We did not identify the cause, so two-node results are compared only within one campaign. Placement and node load matter on one node too: the 32-thread run without skipping took 3.24 s in E2 (cores 14–45, other jobs on the node) but 2.36 s in the E8 campaign (cores 0–31, four whole chiplets, a quiet node); E8 therefore compares before and after only within the same job. (4) The 32-core limit means our largest runs use one eighth of a node.</p>
+<p>All commands, module versions and job scripts are in <code>REPRODUCE.md</code>; every <code>RESULT</code> line carries the git commit of the binary that produced it.</p>
+<h2>5. Results</h2>
+<p>Results are medians of three runs per configuration. Brackets and figure bars show the observed minimum and maximum.</p>
+<p><strong>E1/E2 · Baseline and strong scaling.</strong> The serial E1 baseline was <strong>81.95 s</strong> [80.69–82.11]. At 32 physical cores, OpenMP took <strong>3.24 s</strong> [3.23–3.25], a <strong>25.3×</strong> speed-up over E1 and <strong>79%</strong> efficiency. Using 64 threads on the same 32 cores raised runtime to 3.50 s [3.49–3.52]. Figure 3 shows the speed-up falling below ideal as the core count rises.</p>
+<p><img alt="OpenMP speed-up against serial E1" src="../../results/figures/speedup_vs_cores.png" /></p>
+<p><em>Figure 3. OpenMP speed-up over E1. The star shows two threads per physical core.</em></p>
+<p><strong>STREAM/E6 · Bandwidth and grid size.</strong> STREAM triad reached <strong>68.0 GB/s</strong> [67.4–68.0] on 32 physical cores. At 32 threads, the four E6 grids from 2048² to 16384² had median throughputs of 7,811–8,179 million cell updates/s, a spread of less than 5%. The sweep with fire spread disabled showed the same pattern. Throughput therefore does not depend on whether the grid fits in cache, so the kernel is not limited by memory bandwidth at 32 cores; we could not confirm this with hardware counters because <code>perf</code> was not available on the nodes (job 43105).</p>
+<p><strong>E3 · Hybrid split.</strong> With 32 physical cores, the best one-node median was <strong>2.694 s</strong> [2.612–2.801] with 8 ranks and 4 threads per rank. For each fixed split, two nodes took <strong>14.4–23.2% longer</strong> than one. Median halo time rose for all three splits.</p>
+<p><strong>E4 · Weak scaling.</strong> With 1024² cells per physical core, runtime rose from <strong>1.120 s</strong> [1.096–1.316] on one core to <strong>1.895 s</strong> [1.867–2.505] on 32 cores. Figure 4 shows efficiency falling to <strong>59.1%</strong> at 32 cores. Each grid matched its own serial reference checksum.</p>
+<p><img alt="Weak-scaling runtime and efficiency" src="../../results/figures/e4_report.png" /></p>
+<p><em>Figure 4. Median runtime and efficiency at fixed cells per core. Runtime bars show min–max, and dashed lines show ideal scaling.</em></p>
+<p><strong>E5 · MPI decomposition.</strong> On one node with 32 ranks, blocks took <strong>2.62 s</strong> [2.58–2.85], versus <strong>2.72 s</strong> [2.62–2.76] for strips. At 32 ranks on two nodes, blocks still had the lower median within E5, at <strong>4.56 s</strong> [4.43–5.66] versus <strong>4.98 s</strong> [4.86–6.02]. On two nodes, both layouts spent about half the runtime in halo exchange, including time waiting for other ranks. E3 was a separate measurement campaign (§4).</p>
+<h2>6. Bottleneck Analysis</h2>
+<p>We used monotonic application timers to measure the simulation loop and its
+MPI exchange, cell update and periodic count reductions. At 400 steps the
+first 10 were warm-up. Each phase was summed on each rank and reported as
+the maximum across ranks. Compute imbalance is the maximum rank compute
+time divided by the average. Phase maxima can occur on different ranks, so
+they cannot be stacked to reconstruct wall time.</p>
+<p>The completed blocking E5 experiments show that the dominant cost changes
+with node count. For 32 single-threaded ranks with block decomposition,
+median time increased from 2.62 s on haskell to 4.56 s across haskell and
+julia. At that configuration, maximum-rank halo time was approximately
+0.29 s on one node and 2.20 s on two nodes. Across the two-node E5 sweep, the
+halo-time-to-runtime ratio ranged from 43% to 56%, and compute imbalance rose
+to about 1.5 compared with about 1.05 on one node. The count-reduction phase
+was much smaller. The independently timed 8-rank julia control was close to
+the haskell result (10.72 s versus 10.54 s), so the node CPU difference alone
+offers little explanation for the two-node penalty. See
+<code>results/tables/e5_summary.csv</code>, <code>results/figures/e5_efficiency_halo.png</code> and
+<code>results/raw/e5_checks/</code>.</p>
+<p>The two-node jobs used TCP after startup failures with the default UCX PML.
+The timers support exposed halo communication and neighbor waiting as a
+major two-node bottleneck. They cannot distinguish network transfer time
+from waiting for ranks that reach the exchange later. The limited UCX runs
+that started were faster at eight ranks, but mixed startup reliability
+prevents a controlled sweep across transports. The one-node case spent
+most of its time updating cells, and these timers alone cannot determine
+whether memory bandwidth or instruction throughput limits that kernel.</p>
+<p>Across the verified E7/E9 block-decomposition sweep, exposed communication
+was highest across nodes. The medians for 32 ranks on two nodes were 0.897 s
+for blocking <code>t_halo</code> and 0.368 s for overlap <code>t_halo</code>, versus 0.302 s and
+0.380 s on one node. The two-node overlap wait was 0.359 s, lower than the
+blocking exchange, while overlap interior updates were 5.037 s for 16 ranks
+and 2.637 s for 32 ranks. Compute imbalance did not improve consistently:
+the overlap median was 1.090 at 32 ranks across two nodes and 1.139 on one
+node. Count-reduction maxima remained at or below 0.202 s. One rank-0 <code>perf</code>
+probe (job 43105) failed because <code>perf</code> was not present on the allocated node.
+E9 is therefore reported from the all-rank application timers rather than
+hardware-counter observations.</p>
+<h2>7. Optimization</h2>
+<p>The blocking implementation exchanges north/south rows, then east/west
+columns that include the newly received rows. We targeted the halo exchange
+because E5 showed high exposed communication cost across nodes. The overlap
+mode posts receives and sends for the first phase, updates the interior
+from the old state into the new state, then waits for the requests. When
+there are both row and column neighbors, it posts columns only after rows
+arrive, so the columns still forward the diagonal corner cells. It waits
+before updating the boundary ring. A narrow block with an empty interior
+updates its entire local grid once after communication. MPI calls stay on
+the main thread.</p>
+<p>Local tests with Open MPI 4.1.6 matched the serial checksum across both
+decompositions at 1, 2, 3, 4, 6 and 8 ranks and compared halo cells and
+snapshots. The SciTech correctness gate requires both modes to reproduce checksum
+<code>0xb8683c550fa95bd6</code> before each paired job takes timings. The benchmark
+uses the same binary and Slurm allocation for both modes. Execution order
+alternates across five repetitions per configuration. The timers distinguish
+interior and boundary work, MPI posting, and completion wait. End-to-end
+runtime captures any additional OpenMP worksharing and communication
+bookkeeping.</p>
+<p>The complete checksum-verified SciTech sweep contains five repetitions for
+each of seven block-decomposition configurations. At 4 ranks on one node, the
+median runtime improved from 19.173 s blocking to 18.420 s overlap (3.93%
+reduction, 1.041×). At 8 ranks the improvement was 5.46% on one node and
+5.87% across two nodes. At 16 ranks, one-node overlap was 1.17% slower
+(4.877 s to 4.934 s), while two-node overlap improved 7.70% (5.599 s to
+5.168 s). At 32 ranks, one-node overlap was 4.87% slower (2.597 s to
+2.723 s), whereas two-node overlap improved 14.07% (3.131 s to 2.690 s).
+The complete range was blocking 18.550–19.237 s versus overlap 17.913–18.893 s
+at 4 ranks, and blocking 3.082–3.145 s versus overlap 2.598–2.849 s at
+32 ranks across two nodes.</p>
+<p>The block layout overlaps the row phase only. Column exchange still
+depends on the completed rows. MPI progress during interior work depends
+on the runtime and transport. A smaller wait can coexist with unchanged
+wall time or a regression if posting and boundary work consume the savings.
+Progress polling or independent corner messages are follow-up experiments
+if the measured wait remains high.</p>
+<p><strong>Second optimisation: skipping tiles without fire (E8).</strong> E7 attacked communication. The E2 and E6 results point at a different target: throughput does not depend on the grid size, yet in our runs almost all cells are unburnt with no burning neighbour, and the update only copies their state. <code>--skip-tiles T</code> cuts each rank's block into T × T tiles and skips every tile that has no burning cell in it or on its one-cell rim. Such cells cannot change and draw no random number, so the result stays bit for bit the same (checksum <code>0xb8683c550fa95bd6</code> in all 63 runs). Each before/after pair ran in the same Slurm job or allocation.</p>
+<p>The gain is large: the serial run drops from 86.85 s to 1.45 s (<strong>60×</strong>), 32 OpenMP threads from 2.36 s to 0.22 s (10.7×, T = 64), and the fastest configuration, 32 MPI ranks on one node, needs <strong>0.147 s</strong>, 590 times less than the serial run without skipping. The tile size matters: with T = 8 only 0.3 % of the tile updates are computed, but bookkeeping for a million tiles makes the run slightly slower than no skipping at all; T = 64 is best (2.6 % computed); with T = 128, too many quiet cells are computed again (6.7 %).</p>
+<figure><img src="../../results/figures/e8_before_after.png"><figcaption><b>Figure 5.</b> Time without (blue) and with tile skipping (T = 32) for the 8192² problem, median of 3 with min–max; numbers are the speed-ups. Log scale.</figcaption></figure>
+
+<p><strong>The bottleneck moves.</strong> Once the work is gone, the program no longer scales. With skipping, OpenMP gains only 5× from 1 to 8 threads (1.42 → 0.28 s) and nothing beyond (0.32 s at 16, 0.28 s at 32 threads): about 0.7 ms per step remain, and fixed costs per step (starting the parallel loop, checking every tile, the serial end-of-step bookkeeping) are a large part of it; we did not time them separately. With MPI the speed-up falls as ranks are added (26× at 8, 20× at 16, 16× at 32 ranks, 5× on two nodes), because the fire burns in a few places: the compute imbalance rises from 1.05–1.09 to 1.8, 2.5 and 3.2, and ranks without fire wait in the halo exchange, which grows from 7–21 % to 79–96 % of the run. This confirms hypothesis 4 of the proposal. </p>
+<p><strong>Third optimisation: load balancing (E8b).</strong> To give back what the imbalance takes, <code>--rebalance K</code> moves the strip boundaries every K steps. Each rank counts the work of every row (1 for a computed tile, 0.02 for a skipped one); rank 0 cuts the rows into strips of equal work and, if the busiest rank has more than 5 % above the average, the rows that change owner move in one <code>MPI_Alltoallv</code> with their fuel and elevation. The result stays bit for bit the same (all 12 cluster runs gave <code>0xb8683c550fa95bd6</code>). On the cluster (jobs 46978–46981, one repetition, <code>--skip-tiles 32 --rebalance 25</code>), rebalancing cut the compute imbalance at 32 ranks from 2.45 to 1.32 on one node and from 2.64 to 1.41 on two, and the slowest rank's compute time from 0.109 s to 0.074 s. The total time, however, rose from 0.119 s to 0.345 s on one node: with tile skipping the whole run takes about 0.1 s, so moving up to 16,500 rows in 16 rebalances (0.20 s) costs more than the imbalance it removes. Rebalancing pays only when a run is long compared with one migration — larger grids, more steps or a larger K — so we leave it off by default (<code>results/tables/e8b_summary.csv</code>).</p>
+<h2>8. Technology exploration</h2>
+<p>The same update runs as serial C, OpenMP, MPI, MPI+OpenMP, and, for this section, on a GPU. The GPU port is experiment E10. One kernel advances every cell, the two state grids are swapped on the device, and fuel and elevation are uploaded once. The random number is a hash of the seed, the cell and the step, so the device keeps no generator state. <code>nvcc --fmad=false</code> is the same rule as <code>-ffp-contract=off</code> on the CPU: the checksum has to match serial bit for bit (<code>0xb8683c550fa95bd6</code> on the E1 problem). OpenACC is the second version of that kernel. Because the GPU queue did not run our CUDA job, OpenACC on 32 cores is the measured fallback.</p>
+<p>Speed-up is against the serial E1 median, 81.95 s. The fastest one-node CPU result is not OpenMP. It is MPI with 32 ranks in blocks, 2.62 s, 31.3×. A useful GPU time has to beat that, not the serial run. <code>t_kernel</code> is the device time of the timed steps. <code>t_with_copies</code> adds the single upload and the single download; there is no copy per step.</p>
+<table>
+<thead>
+<tr>
+<th>Version</th>
+<th style="text-align: right;">Time</th>
+<th style="text-align: right;">Speed-up</th>
+<th>Effort</th>
+<th>Portability</th>
+<th>What limits it</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Serial</td>
+<td style="text-align: right;">81.95 s</td>
+<td style="text-align: right;">1</td>
+<td>the reference</td>
+<td>any C compiler</td>
+<td>one core</td>
+</tr>
+<tr>
+<td>OpenMP, 32 threads</td>
+<td style="text-align: right;">3.24 s</td>
+<td style="text-align: right;">25.3×</td>
+<td>a parallel loop</td>
+<td>OpenMP</td>
+<td>memory bandwidth, and the 32-core user cap</td>
+</tr>
+<tr>
+<td>MPI, 32 ranks, blocks, 1 node</td>
+<td style="text-align: right;">2.62 s</td>
+<td style="text-align: right;">31.3×</td>
+<td>domain split and halo</td>
+<td>MPI</td>
+<td>halo latency; two nodes over TCP are slower (4.56 s)</td>
+</tr>
+<tr>
+<td>Hybrid, 8 ranks × 4 threads, 1 node</td>
+<td style="text-align: right;">2.69 s</td>
+<td style="text-align: right;">30.4×</td>
+<td>both of the above</td>
+<td>MPI and OpenMP</td>
+<td>the same halo; overlap does not remove it</td>
+</tr>
+<tr>
+<td>CUDA, RTX 6000 Ada</td>
+<td style="text-align: right;">not measured</td>
+<td style="text-align: right;">—</td>
+<td>one kernel, the rule reused</td>
+<td>NVIDIA GPU, CUDA</td>
+<td>device bandwidth once the grid is resident; the two copies are extra</td>
+</tr>
+<tr>
+<td>OpenACC, same GPU</td>
+<td style="text-align: right;">not measured</td>
+<td style="text-align: right;">—</td>
+<td>pragmas on that loop</td>
+<td>NVIDIA compiler</td>
+<td>the same bandwidth, if the compiler keeps the floating-point order</td>
+</tr>
+<tr>
+<td>OpenACC, 32 CPU cores</td>
+<td style="text-align: right;">13.13 s</td>
+<td style="text-align: right;">6.24×</td>
+<td>the same source, no GPU</td>
+<td>the NVIDIA compiler, no device</td>
+<td>the multicore loop did not use the 32 cores well: slower than OpenMP (3.24 s) and than MPI (2.62 s)</td>
+</tr>
+</tbody>
+</table>
+<p>The CPU table is already enough to see the shape of the problem. Past 32 cores on one node the gain is in the halo, not in more threads: hybrid is slightly slower than pure MPI. The only E10 number measured so far is OpenACC on 32 cores of haskell (jobs 36550, 36551, 36552, median of 3, min 13.07 s, max 13.24 s). It reproduces the serial checksum and is 6.24× faster than the serial 81.95 s, but it is five times slower than the best one-node CPU result, 2.62 s. <code>t_kernel</code> and <code>t_with_copies</code> are the same, because this run never leaves the CPU. The CUDA version builds and is checked against the serial checksum in the code, but it was never timed: the two Ada GPUs were taken while job 36548 waited, and the build through the course container (<code>cuda-exec</code>, merged on 15 Dec) came after our results freeze. Hypothesis 5 is therefore not tested. </p>
+<h2>9. Conclusions</h2>
+<p>One C code base runs serial, OpenMP, MPI, hybrid and GPU builds, and every timed run reproduced the serial checksum (<code>0xb8683c550fa95bd6</code>). On one node, 32 MPI ranks in blocks were the fastest dense version (2.62 s, 31× the serial 81.95 s); OpenMP reached 25× and the hybrid split 30×.</p>
+<p><strong>Hypotheses.</strong> (1) <em>Memory bandwidth limits thread scaling:</em> <strong>not supported</strong> — throughput stays at 7,800–8,200 million updates per second from 2048² to 16384² (E6), below the STREAM bound; hardware counters could not confirm it (<code>perf</code> was not available). (2) <em>Strips beat blocks:</em> <strong>refuted</strong> — blocks were slightly faster at every rank count (E5). (3) <em>Overlap gains little without forced progress:</em> <strong>partly supported</strong> — 6–14 % on two nodes, −5 % to +5 % on one (E7). (4) <em>Skipping inactive tiles gives the largest speed-up:</em> <strong>supported</strong> — 60× on one core, 0.147 s on 32 ranks (E8). Load balancing evened the work (imbalance 2.45 → 1.32 at 32 ranks) but cost more than it saved on our 0.1-s runs (E8b). (5) <em>The GPU wins only if the grid stays resident:</em> <strong>not tested</strong> — the CUDA build was not timed (§8).</p>
+<p><strong>Bottlenecks.</strong> Two limits remain: the halo exchange between nodes over TCP (efficiency 0.47–0.60 on two nodes) and, once tile skipping removes most of the work, load imbalance (up to 3.2). Overlap addresses the first only partly; <code>--rebalance</code> removes most of the second, but only pays when runs are long compared with one row migration (§7). For larger studies, the right layout is one simulation per node and many independent simulations across nodes (EuroHPC plan).</p>
+<div class="pb"></div>
+
+<h2>EuroHPC scale-up plan: daily wildfire-spread ensembles for Spain</h2>
+<p><strong>Goal.</strong> A fire-spread forecast is only useful if it covers the uncertainty in the weather and in where a fire starts. The goal at scale is a <strong>daily ensemble for mainland Spain at 25 m</strong>: about 1,000 possible ignition points under 20 weather scenarios, i.e. 20,000 simulations per day during the fire season, combined into a map of the probability that each cell burns. Our course runs used one 205 × 205 km grid and 32 cores; this plan takes the measured throughput of that code to a EuroHPC system.</p>
+<p><strong>Target system.</strong> MareNostrum 5 at BSC (Barcelona), a EuroHPC system in Spain. Its general-purpose partition has 112 cores per node (2 × 56-core Intel Xeon), and its accelerated partition has 4 NVIDIA H100 GPUs per node, which our CUDA port could use without changes. LUMI-C (AMD EPYC, 128 cores per node) is closer to our test cluster's CPUs, but LUMI's GPUs are AMD, so the CUDA version would need porting. Node sizes must be checked against the current call documentation.</p>
+<p><strong>Problem size.</strong></p>
+<table>
+<thead>
+<tr>
+<th>Quantity</th>
+<th>Value</th>
+<th>Source</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>Area</td>
+<td>≈ 500,000 km² (mainland Spain)</td>
+<td>assumption</td>
+</tr>
+<tr>
+<td>Cells at 25 m</td>
+<td>8.0 × 10⁸ (1,600 per km²)</td>
+<td>from the area</td>
+</tr>
+<tr>
+<td>Memory per simulation</td>
+<td>≈ 8 GB (10 bytes per cell)</td>
+<td>from our data layout (§2)</td>
+</tr>
+<tr>
+<td>Steps per simulation</td>
+<td>2,000 (a fire moves at most one cell per step, so up to 50 km)</td>
+<td>assumption</td>
+</tr>
+<tr>
+<td>Cell updates per simulation</td>
+<td>1.6 × 10¹²</td>
+<td>cells × steps</td>
+</tr>
+</tbody>
+</table>
+<p><strong>Measured throughput.</strong> On our cluster one core performs <strong>312 million cell updates per second</strong> in the MPI version (32 ranks, blocks, one node, efficiency 0.98), the same as the serial code (319 million). Throughput stays at 7,800–8,200 million updates per second on 32 cores for every grid size from 2048² to 16384² (E6), so the kernel is not limited by memory bandwidth at 32 cores and the speed should carry over to a larger grid. We could not confirm this with hardware counters, because <code>perf</code> was not available on the nodes (job 43105). Assuming the same speed per core on MareNostrum 5 and 90 % efficiency on a full 112-core node (we measured 0.98 on 32 cores; the rest is an assumption to be checked), one node performs 3.1 × 10¹⁰ updates per second.</p>
+<p><strong>How the work is laid out.</strong> Our results decide the layout:
+- <strong>One simulation per socket, MPI ranks inside it.</strong> 8 GB fits easily on one node, so no simulation needs to cross nodes. Inside a node MPI with blocks scaled almost ideally (efficiency 0.94–1.01 up to 32 ranks, E5).
+- <strong>The ensemble across nodes.</strong> Simulations are independent, so many nodes run different simulations at the same time and only the final burn maps are combined. This avoids the cost we measured between nodes: efficiency fell to 0.47–0.60 on two nodes, with 43–56 % of the run in the halo exchange (E5). Overlap recovered only 6–14 % of that (E7).
+- <strong>Tile skipping on.</strong> Most of the grid is far from the fire. Skipping those tiles made 32 OpenMP threads 10.7× faster with the same result (E8, 2.6 % of tiles computed). The gain shrinks as fires grow, so we budget without it and treat it as savings.</p>
+<p><strong>Node-hour estimate.</strong></p>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Work</th>
+<th>Node-hours</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td>One simulation</td>
+<td>1.6 × 10¹² updates / 3.1 × 10¹⁰ per s = 51 s</td>
+<td>0.014</td>
+</tr>
+<tr>
+<td>One day (20,000 simulations)</td>
+<td></td>
+<td><strong>≈ 280</strong> (under 3 h on 100 nodes)</td>
+</tr>
+<tr>
+<td>One-month pilot (30 days)</td>
+<td></td>
+<td>≈ 8,500</td>
+</tr>
+<tr>
+<td>One fire season (120 days)</td>
+<td></td>
+<td><strong>≈ 34,000</strong></td>
+</tr>
+<tr>
+<td>Season with tile skipping (assume 5×, measured 10.7×)</td>
+<td></td>
+<td>≈ 7,000</td>
+</tr>
+</tbody>
+</table>
+<p>At 10 m resolution the work grows 15.6× (6.25× more cells, 2.5× more steps) and a simulation needs about 50 GB, which still fits on one node: about 4,400 node-hours per day, so a season at 10 m would need a much larger allocation.</p>
+<p><strong>Access route.</strong>
+1. <strong>Benchmark Access</strong> (≈ 100 node-hours): build with the system's compilers and MPI, check the serial checksum, measure the speed per core and the scaling to 112 cores, test one 8 × 10⁸-cell simulation, and run the CUDA version on one H100 node. This replaces our assumptions with measured numbers.
+2. <strong>Development or Regular Access</strong>, depending on size: the one-month pilot (≈ 8,500 node-hours, or less with tile skipping), then a full season (≈ 34,000 node-hours without tile skipping).</p>
+<p><strong>GPU option.</strong> The OpenACC version on CPU cores ran the E1 problem in 13.13 s (E10), but the CUDA version was not measured on our cluster (§8), so we make no GPU estimate. The first Benchmark Access step is therefore one CUDA run on an H100 node: if it beats a 112-core CPU node, the accelerated partition is the better target, with four simulations per node at once.</p>
+<p><strong>Libraries at scale.</strong> Our course code generates its own landscape and writes one checksum, which kept it small and testable. A production run would replace those parts with standard libraries: <strong>GDAL</strong> to read and reproject the real fuel and elevation rasters, <strong>parallel HDF5</strong> (or NetCDF-4) to write the burn-probability maps from all ranks into one file, <strong>Zoltan</strong> or <strong>ParMETIS</strong> for load balancing when a simulation spans many ranks (instead of our one-dimensional <code>--rebalance</code>), and <strong>Random123</strong>, a counter-based generator built on the same idea as our hash of (seed, cell, step), so results stay independent of the split. The spread rates themselves would come from the Rothermel model as implemented in the US Forest Service's <strong>Behave</strong> library, not from our simplified rule.</p>
+<p><strong>Risks.</strong>
+- <strong>Speed per core on another CPU</strong> is assumed, not measured. Benchmark Access measures it first.
+- <strong>Load imbalance with tile skipping:</strong> with MPI the ranks that hold the fire do all the work (imbalance up to 3.2, E8). One simulation per socket with OpenMP tiles, which are handed out dynamically, avoids most of it. For simulations that do span ranks, <code>--rebalance</code> moves the strip boundaries with the fire (E8b); it keeps the checksum, but we have not measured its gain on the cluster.
+- <strong>Real data:</strong> our landscape is synthetic. Real fuel maps and terrain (e.g. Copernicus land cover, IGN elevation) have to be prepared and split, and the model has to be calibrated against past fires before its maps mean anything.
+- <strong>Output:</strong> storing every simulation (0.8 GB of states each) would cost more than computing it, so each node adds its results into one burn-probability map. We did not measure output cost.</p>
+<p><strong>Summary:</strong> A daily Spain-wide ensemble at 25 m (20,000 simulations) needs about 280 node-hours on MareNostrum 5, about 34,000 node-hours for a 120-day fire season, roughly 5× less with tile skipping.</p>
+<h2>Reproducibility</h2>
+<p>Clone the repository at tag <code>v1.0-final</code> and follow <code>REPRODUCE.md</code>: section 0 is a one-minute local check (<code>make test</code>, <code>make test-mpi</code>), section 3 the cluster build and correctness gate, section 5 one entry per experiment (E1–E10, E8b) with its job scripts, and section 6 rebuilds every table and figure from the committed logs in <code>results/raw/</code>. Each <code>RESULT</code> line records the commit, compiler, ranks, threads, timers and checksum of the run.</p></body></html>
