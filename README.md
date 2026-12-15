@@ -52,7 +52,7 @@ Performance target (a goal, not a condition): ≥ 60 % strong-scaling efficiency
 | Randomness | SplitMix64 hash of (seed, global cell, step), so results don't depend on ranks or threads |
 | Landscape | Fuel and elevation are smooth noise generated from the **global** cell position and the seed, so each rank builds its own part without reading a file |
 | Ignitions | Default: one 3×3 patch with its corner at (nx/6, ny/2); `--ignite X,Y` puts it at another cell. `--ignitions N` with N > 1 places N patches at positions drawn from the seed with the hash RNG, in global coordinates and never on the river (16 in timing runs). N = 1 keeps the old checksums |
-| Output | One `RESULT key=value` line per run with `variant nx ny steps seed ranks threads t_total cells_per_s burning burnt checksum commit compiler ignitions places humidity`, then the MPI fields `nodes decomp px py overlap t_halo t_compute t_reduce imbalance`, with `--overlap 1` also `t_post t_wait t_interior t_boundary`, then `skip_tiles active_tiles`, and in the GPU builds `t_kernel t_with_copies` (see [src/README.md](src/README.md)); with more than 20 steps the first 10 are an untimed warm-up; `t_total` is the slowest rank; optional PGM snapshot (`--snapshot FILE`, put together on rank 0 with MPI) |
+| Output | One `RESULT key=value` line per run with `variant nx ny steps seed ranks threads t_total cells_per_s burning burnt checksum commit compiler ignitions places humidity`, then the MPI fields `nodes decomp px py overlap t_halo t_compute t_reduce imbalance`, with `--overlap 1` also `t_post t_wait t_interior t_boundary`, then `skip_tiles active_tiles`, in the MPI builds `rebalance rebalances rows_moved t_rebalance`, and in the GPU builds `t_kernel t_with_copies` (see [src/README.md](src/README.md)); with more than 20 steps the first 10 are an untimed warm-up; `t_total` is the slowest rank; optional PGM snapshot (`--snapshot FILE`, put together on rank 0 with MPI) |
 
 **Checks** (`make test`): same seed → same result, burnt cells never decrease, a damp fire goes out, wind pushes the fire downwind, the fire does not cross the river, 16 ignitions burn more than 1. These are plausibility checks, not physical validation. `make test` also builds the OpenMP version and checks that 1, 2, 4 and 8 threads give the serial checksum (512×512, 100 steps, `--ignitions 16`); it prints `skipped` if the compiler has no OpenMP.
 
@@ -81,6 +81,8 @@ Performance target (a goal, not a condition): ≥ 60 % strong-scaling efficiency
 
 **Optimization 2: tile skipping (E8, done).** `--skip-tiles T` skips tiles with no fire nearby; a skipped cell draws no random number, so the checksum does not change. Serial 60× faster, 32 MPI ranks 0.147 s. With MPI the bottleneck then moves to load imbalance: the ranks that hold the fire do all the work.
 
+**Optimization 3: load balancing (E8b, implemented, not yet run on the cluster).** `--rebalance K` moves the strip boundaries every K steps so that each rank gets the same number of computed tiles; rows that change owner are sent with one `MPI_Alltoallv`. Same checksum on 2–8 ranks.
+
 **Floating point.** All CPU builds use `-ffp-contract=off`, so serial, OpenMP and MPI must match **bit for bit**. GPU: first try `nvcc --fmad=false` for an exact match, otherwise accept within 0.5 % burnt area.
 
 ---
@@ -99,6 +101,7 @@ Grids cover the same 205 × 205 km area: **S** = 2048² (100 m), **M** = 4096² 
 | E6 | Resolution | 2048², 4096², 8192², 16384² at 32 threads | 7,800–8,200 MCUPS at every size: the kernel is compute-bound |
 | E7 | Optimization: overlap | Blocking vs overlap, 4–32 ranks, 1 and 2 nodes (5 pairs) | Two nodes 6–14 % faster; one node between +5 % and −5 % |
 | E8 | Optimization: tile skipping | `--skip-tiles T`: serial, 32 threads, MPI 8–32 ranks, T = 8–128 | Serial 60×; 32 ranks 0.147 s; MPI imbalance up to 3.2 |
+| E8b | Optimization: load balancing | `--decomp strips --skip-tiles 32 --rebalance 25` vs blocks and fixed strips, 8–32 ranks, 1–2 nodes | Implemented and checked locally; cluster runs pending |
 | E9 | Profiling | Application and MPI timers (halo, compute, reduce, imbalance) in every run | Two nodes: exposed halo time; with E8: load imbalance. No hardware-counter run |
 | E10 | GPU | CUDA and OpenACC vs best 32-core CPU run | In progress |
 | — | Memory bandwidth | STREAM triad on 1–32 cores | 68 GB/s on 32 cores |
@@ -109,7 +112,7 @@ Grids cover the same 205 × 205 km area: **S** = 2048² (100 m), **M** = 4096² 
 1. Memory bandwidth limits thread scaling. **Refuted:** throughput is the same whether the grid fits in cache or not (E6), at 71 % of the STREAM bound.
 2. Strips beat blocks at our scale. **Refuted:** on one node blocks are a little faster at every rank count (E5).
 3. Overlap gains little unless MPI progress is forced. **Partly:** without forcing progress, overlap still gave 6–14 % on two nodes; on one node it ranged from 5 % faster to 5 % slower (E7). The `MPI_Test` variant was not run.
-4. Skipping tiles with no fire gives the largest speed-up. **Supported:** 60× on one core (E8); with MPI, load imbalance then limits it.
+4. Skipping tiles with no fire gives the largest speed-up. **Supported:** 60× on one core (E8); with MPI, load imbalance then limits it. E8b tests whether moving the strip boundaries with the fire (`--rebalance`) gives this back; not measured on the cluster yet.
 5. The GPU only wins if the grid stays on it. **Open** until the E10 runs are in.
 
 ---
@@ -165,6 +168,7 @@ flowchart LR
 | `--decomp strips\|blocks` | blocks (MPI only: how the grid is split over the ranks) |
 | `--overlap 0\|1` | 0 (1 = overlap the halo exchange with the interior update, MPI only, E7) |
 | `--skip-tiles N` | 0 = off; N > 0 skips N × N tiles with no fire nearby (E8, same checksum) |
+| `--rebalance K` | 0 = off; K > 0 moves the strip boundaries every K steps to even out the work (E8b; MPI build, needs `--decomp strips` and `--skip-tiles`) |
 
 `--help` prints this list. Each run prints one `RESULT` line; the `checksum` field must be the same for every version with the same options. See [REPRODUCE.md](REPRODUCE.md) for the cluster experiments.
 
@@ -201,6 +205,8 @@ flowchart LR
 - [x] E3 hybrid runs and E4 weak scaling on 1 and 2 nodes (`results/tables/e3_final.csv`, `e4_final.csv`)
 - [x] E7 overlap optimization and E9 timer profiling (`results/tables/e7_summary.csv`, `docs/e7-e9-report-draft.md`)
 - [x] E8 tile skipping (`--skip-tiles`), cluster runs in `results/tables/e8_summary.csv`
+- [x] E8b load balancing (`--rebalance`), code and tests
+- [ ] E8b cluster runs (`slurm/submit_e8b.sh`)
 - [x] GPU port, code: CUDA (`make cuda`) and OpenACC (`make acc`, `make acc-mc`). Checksum gate and jobs in [REPRODUCE.md](REPRODUCE.md)
 - [ ] E10 GPU timings on the cluster
 - [ ] Report, EuroHPC scale-up plan and slides (drafts in `docs/`, plan in [docs/report_plan.md](docs/report_plan.md))

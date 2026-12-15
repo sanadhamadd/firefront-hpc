@@ -38,6 +38,9 @@ Appended after `humidity`, so older logs and `tools/parse_logs.py` keep working:
 | `t_post`, `t_wait`, `t_interior`, `t_boundary` | overlap-only fields for request posting, completion calls, interior and boundary updates |
 | `skip_tiles` | E8: tile edge T of `--skip-tiles T` (0 = every cell is updated); printed by every build |
 | `active_tiles` | E8: share of the tile updates that were computed, over all ranks and timed steps (1 with `skip_tiles=0`) |
+| `rebalance` | E8b, MPI builds only: K of `--rebalance K` (0 = the strips never move) |
+| `rebalances`, `rows_moved` | E8b: how often the strip boundaries moved in the timed steps, and how many rows changed owner in total |
+| `t_rebalance` | E8b: slowest rank's time spent moving rows and rebuilding its grids and halo types (not counting the wait for the slowest rank before the first gather) |
 | `t_kernel` | GPU builds only: device time of the timed steps (CUDA events, or the OpenACC loops) |
 | `t_with_copies` | GPU builds only: `t_kernel` plus the one upload of the grids and the one download of the state |
 

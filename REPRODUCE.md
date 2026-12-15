@@ -28,6 +28,7 @@ Every `RESULT` line records the commit the binary was built from (`commit=`), so
 | E3, E4 (hybrid, weak scaling) | `ce2e211` | tag `v0.3-mpi` |
 | E7 (overlap), E9 (timers) | `90043ce` | merge of PR #3: `056af80` |
 | E8 (kernel optimisation: tile skipping) | `76221f5` | merge of PR #5; build job 35387 |
+| E8b (load balancing, `--rebalance`) | branch `sanad/rebalance` | not run on the cluster yet |
 | E10 (GPU) | `8cd5e4e` | merge of PR #8 |
 
 On 24 Nov 2026 the commit messages and author names on `main` were tidied up, which gave four commits new IDs. No file changed. The logs and the tables in `results/` keep the ID that was printed at run time:
@@ -173,6 +174,26 @@ Run on 22 Nov 2026 from `76221f5` (`dd8ea11` in the logs; build job 35387, `all 
 
 Note: the build job now runs about 11–12 minutes because `make test-mpi` also checks `--skip-tiles`; submit it with `sbatch --time=00:20:00 slurm/build.sbatch` until PR #6 (20-minute limit in the script) is merged.
 
+### E8b – Load balancing: move the strip boundaries with the fire
+
+E8 showed that with `--skip-tiles` the ranks that hold the fire do almost all the work (imbalance up to 3.2). `--rebalance K` (MPI build, `--decomp strips` with `--skip-tiles`) counts the work of every row: 1 for a row of an updated tile, 0.02 for a skipped one. Every K steps rank 0 gathers these counts, cuts the rows into strips of equal work, and if the busiest rank had more than 5 % above the average, the ranks swap the rows that change owner with one `MPI_Alltoallv` (state, fuel and elevation together, so nothing is generated again). Each rank keeps its grids in a window one average strip wider than its block on both sides, so the rows it keeps do not move in memory; the window is only reallocated when a boundary moves past it. The halo column type is rebuilt for the new strip height.
+
+The result does not change: random numbers depend only on the seed, the global cell and the step. `make test-mpi` checks `--rebalance 1, 7, 50` on 2, 3, 4 and 8 ranks against the serial checksum on three problems, with 2 threads per rank and both overlap modes, and checks that boundaries really moved. On a laptop (8 ranks, E1 problem, `--skip-tiles 32 --rebalance 25`) it gave `0xb8683c550fa95bd6` with 7 boundary moves; laptop times are not used in the report.
+
+    DRY_RUN=1 bash slurm/submit_e8b.sh     # prints the 12 sbatch commands
+    bash slurm/submit_e8b.sh               # submits them, waits while 8 jobs are queued
+
+- `slurm/e8b_rebalance.sbatch` (12 jobs, the same rank counts and nodes as the E8 MPI jobs): in one allocation, blocks, strips, and strips with `--rebalance $K` (default 25), all with `--skip-tiles 32`, order turning with `REP`. Every run is checked against the E1 checksum. Logs `e8b_rebalance_<id>.out`.
+
+Each MPI `RESULT` line ends with `rebalance= rebalances= rows_moved= t_rebalance=`. Table and figure:
+
+    python tools/parse_logs.py results/raw > results/tables/all.csv
+    python tools/plot_e8b.py results/tables/all.csv results/tables results/figures
+
+This writes `e8b_summary.csv` and `e8b_rebalance.png` (run time and imbalance for the three settings). `plot_e8.py` and `make_plots.py` leave these runs out.
+
+Status: implemented and tested for correctness; not run on the cluster yet.
+
 ### E10 – GPU port (CUDA, OpenACC)
 
 Code commit on `main`: `8cd5e4e` (merge of PR 8; `80d92af` in the logs). The runs below came in with PR #9.
@@ -264,6 +285,7 @@ This needs only Python and the repository; no cluster. Write into a new director
 | E5 table and figures | `results/tables/e5_summary.csv`, `results/figures/e5_*.png` | `plot_e5.py` |
 | E3, E4 tables and figures | `results/tables/e{3,4}_final{,_runs}.csv`, `results/figures/e{3,4}_report.{png,pdf}` | `plot_phase3a.py --report` (output files are named `e3.csv`, `e3_runs.csv`, …) |
 | E8 table and figures | `results/tables/e8_summary.csv`, `results/figures/e8_*.png` | `plot_e8.py` |
+| E8b table and figure | `results/tables/e8b_summary.csv`, `results/figures/e8b_rebalance.png` (after the cluster runs) | `plot_e8b.py` |
 | E10 table and figures | `results/tables/e10_summary.csv`, `results/figures/e10_time.png`, `results/figures/e10_speedup.png` | `plot_e10.py` (after the GPU logs are copied back) |
 | E7 tables and figures | `results/tables/e7_{runs,summary}.csv`, `results/figures/e7_*.svg` | `python tools/analyze_e7.py results/raw/e7-e9` (needs the E7 logs, see below) |
 
