@@ -33,6 +33,11 @@ void sim_overlap_times(const Sim *s, double times[4]);
 /* with --skip-tiles: tiles computed and tiles looked at since the last sim_reset_times */
 void sim_tile_counts(const Sim *s, long long *updated, long long *total);
 
+/* with --rebalance: how often the strip boundaries moved, how many rows changed rank and
+   the seconds this took (this rank), all since the last sim_reset_times */
+void sim_rebalance_stats(const Sim *s, long long *rebalances, long long *rows_moved,
+                         double *t_rebalance);
+
 /* process grid: px columns x py rows of ranks (1 x 1 without MPI) */
 void sim_rank_grid(const Sim *s, int *px, int *py);
 long long sim_count_burning(const Sim *s);

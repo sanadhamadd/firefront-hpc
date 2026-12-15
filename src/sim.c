@@ -31,6 +31,14 @@ struct Sim {
     float *fuel;
     float *elev;
 
+    /* The four grids above point into these buffers. Each buffer holds the global rows
+       win_base .. win_base + win_rows - 1 (border rows included). Normally that is exactly
+       this rank's block. With --rebalance it is a wider window, so that when the strip
+       boundaries move, the rows a rank keeps stay where they are in memory. */
+    uint8_t *buf_old, *buf_new;
+    float *buf_fuel, *buf_elev;
+    int win_base, win_rows;
+
     /* Tile skipping (--skip-tiles T, experiment E8). The own cells are cut into tiles of
        T x T cells. A tile with no burning cell in it or next to it cannot change, so its
        update is skipped. See update_tiles. */
@@ -42,12 +50,14 @@ struct Sim {
     uint8_t *tile_updated;     /* 1 = some cell of the tile was computed in this step */
     long long tiles_updated;   /* tiles computed since the last sim_reset_times */
     long long tiles_total;     /* tiles looked at since the last sim_reset_times */
-};
 
-static size_t grid_cells(const Decomp *d)
-{
-    return (size_t)(d->nx + 2) * (size_t)(d->ny + 2);
-}
+    /* Load balancing (--rebalance K, MPI with strips). row_work[r] adds up the work on
+       own row r since the last rebalance; see tiles_finish and rebalance. */
+    double *row_work;
+    long long rebalances;      /* times the boundaries moved since the last sim_reset_times */
+    long long rows_moved;      /* rows that changed rank, summed over those times */
+    double t_rebalance;        /* seconds spent deciding and moving, since the last reset */
+};
 
 /* global index of local cell (r, c), r and c counted from the border (1 = first own cell) */
 static uint64_t global_cell(const Sim *s, int r, int c)
@@ -87,6 +97,40 @@ static void ignite_patch(Sim *s, int ix, int iy)
     }
 }
 
+/* allocate the four buffers for rows rows (zeroed: border cells outside the grid stay 0) */
+static int window_alloc(Sim *s, int rows)
+{
+    size_t n = (size_t)s->stride * (size_t)rows;
+    s->buf_old = calloc(n, 1);
+    s->buf_new = calloc(n, 1);
+    s->buf_fuel = calloc(n, sizeof(float));
+    s->buf_elev = calloc(n, sizeof(float));
+    return (!s->buf_old || !s->buf_new || !s->buf_fuel || !s->buf_elev);
+}
+
+/* point the grids at this rank's block inside the window (row 0 = the border row above) */
+static void point_into_window(Sim *s)
+{
+    size_t off = (size_t)(s->d.y0 - 1 - s->win_base) * (size_t)s->stride;
+    s->old_state = s->buf_old + off;
+    s->new_state = s->buf_new + off;
+    s->fuel = s->buf_fuel + off;
+    s->elev = s->buf_elev + off;
+}
+
+#ifdef USE_MPI
+/* a window for the global rows a .. b - 1 plus one average strip of room on each side */
+static void window_around(const Sim *s, int a, int b, int *base, int *rows)
+{
+    int room = (s->p.ny + s->d.size - 1) / s->d.size;
+    int first = a - 1 - room, last = b + room;
+    if (first < -1) first = -1;
+    if (last > s->p.ny) last = s->p.ny;
+    *base = first;
+    *rows = last - first + 1;
+}
+#endif
+
 Sim *sim_create(const Params *p)
 {
     Sim *s = calloc(1, sizeof *s);
@@ -101,15 +145,17 @@ Sim *sim_create(const Params *p)
     rules_build(&s->rules, p);
     halo_init(&s->halo, &s->d);
 
-    size_t n = grid_cells(&s->d);
-    s->old_state = calloc(n, 1);
-    s->new_state = calloc(n, 1);
-    s->fuel = malloc(n * sizeof(float));
-    s->elev = malloc(n * sizeof(float));
-    if (!s->old_state || !s->new_state || !s->fuel || !s->elev) {
+    s->win_base = s->d.y0 - 1;
+    s->win_rows = s->d.ny + 2;
+#ifdef USE_MPI
+    if (p->rebalance > 0)
+        window_around(s, s->d.y0, s->d.y0 + s->d.ny, &s->win_base, &s->win_rows);
+#endif
+    if (window_alloc(s, s->win_rows) != 0) {
         sim_free(s);
         return NULL;
     }
+    point_into_window(s);
     if (p->skip_tiles > 0) {
         int t = p->skip_tiles;
         s->tiles_x = (s->d.nx + t - 1) / t;
@@ -120,6 +166,13 @@ Sim *sim_create(const Params *p)
         s->tile_same = calloc(tiles, 1);
         s->tile_updated = calloc(tiles, 1);
         if (!s->tile_burning || !s->tile_burning_next || !s->tile_same || !s->tile_updated) {
+            sim_free(s);
+            return NULL;
+        }
+    }
+    if (p->rebalance > 0) {
+        s->row_work = calloc((size_t)s->d.ny + 2, sizeof(double));
+        if (!s->row_work) {
             sim_free(s);
             return NULL;
         }
@@ -145,14 +198,15 @@ Sim *sim_create(const Params *p)
 void sim_free(Sim *s)
 {
     if (!s) return;
-    free(s->old_state);
-    free(s->new_state);
-    free(s->fuel);
-    free(s->elev);
+    free(s->buf_old);
+    free(s->buf_new);
+    free(s->buf_fuel);
+    free(s->buf_elev);
     free(s->tile_burning);
     free(s->tile_burning_next);
     free(s->tile_same);
     free(s->tile_updated);
+    free(s->row_work);
     halo_free(&s->halo);
     decomp_free(&s->d);
     free(s);
@@ -303,11 +357,27 @@ static void tiles_start(Sim *s)
     s->tiles_ready = 1;
 }
 
+/* A skipped tile is counted as 1/50 of a computed one when the work per row is added up
+   for --rebalance. Skipping still costs a look at the tile and its rim, and sometimes a
+   copy; the exact value only moves the boundaries a little. */
+#define SKIPPED_TILE_WORK 0.02
+
 /* after a step, before the grids swap: new_state becomes old_state */
 static void tiles_finish(Sim *s)
 {
     int tiles = s->tiles_x * s->tiles_y;
     long long updated = 0;
+    if (s->row_work) {
+        const int T = s->p.skip_tiles;
+        for (int tr = 0; tr < s->tiles_y; tr++) {
+            double work = 0.0;
+            for (int tc = 0; tc < s->tiles_x; tc++)
+                work += s->tile_updated[tr * s->tiles_x + tc] ? 1.0 : SKIPPED_TILE_WORK;
+            int last = tr * T + T < s->d.ny ? tr * T + T : s->d.ny;
+            for (int r = tr * T + 1; r <= last; r++)
+                s->row_work[r] += work;
+        }
+    }
     for (int t = 0; t < tiles; t++) {
         /* a tile that was only copied or skipped is now the same in both grids */
         s->tile_same[t] = !s->tile_updated[t];
@@ -378,6 +448,236 @@ static void step_overlap(Sim *s)
 }
 #endif
 
+#ifdef USE_MPI
+/* Rebalance only if the busiest rank has at least this much more work than the average. */
+#define REBALANCE_MIN_GAIN 1.05
+
+/*
+ * Cut ny rows with work w[0..ny-1] into parts strips of about equal work. Every strip
+ * gets at least one row. Writes the number of rows of each strip into rows[].
+ */
+static void cut_rows(const double *w, int ny, int parts, int *rows)
+{
+    double total = 0.0;
+    for (int y = 0; y < ny; y++)
+        total += w[y];
+    int y = 0;
+    double done = 0.0;
+    for (int k = 0; k < parts; k++) {
+        int start = y;
+        int must_leave = parts - 1 - k;          /* one row for every later strip */
+        if (k == parts - 1) {
+            y = ny;
+        } else {
+            double target = total * (double)(k + 1) / (double)parts;
+            y++;                                 /* at least one row */
+            done += w[start];
+            while (y < ny - must_leave && done + 0.5 * w[y] < target) {
+                done += w[y];
+                y++;
+            }
+        }
+        rows[k] = y - start;
+    }
+}
+
+/*
+ * --rebalance K: move the strip boundaries so that every rank gets about the same work.
+ * The work per row is what tiles_finish added up since the last call: tiles that were
+ * computed count 1, skipped tiles SKIPPED_TILE_WORK. Rank 0 cuts the rows, then every rank
+ * sends the rows it no longer owns to their new owner (MPI_Alltoallv), with their fuel
+ * and elevation. The tile counts are rebuilt in the next step, and the random numbers
+ * depend only on the global cell, so the result stays bit for bit the same.
+ */
+static void rebalance(Sim *s)
+{
+    Decomp *d = &s->d;
+    const int P = d->size, me = d->rank, nx = d->nx, gny = s->p.ny, stride = s->stride;
+
+    int *old_rows = malloc(sizeof(int) * P), *old_y0 = malloc(sizeof(int) * P);
+    int *new_rows = malloc(sizeof(int) * P), *new_y0 = malloc(sizeof(int) * P);
+    int *scount = malloc(sizeof(int) * P), *sdispl = malloc(sizeof(int) * P);
+    int *rcount = malloc(sizeof(int) * P), *rdispl = malloc(sizeof(int) * P);
+    double *all_work = (me == 0) ? malloc(sizeof(double) * (size_t)gny) : NULL;
+    if (!old_rows || !old_y0 || !new_rows || !new_y0 || !scount || !sdispl || !rcount || !rdispl
+        || (me == 0 && !all_work))
+        MPI_Abort(d->comm, 1);
+
+    MPI_Allgather(&d->ny, 1, MPI_INT, old_rows, 1, MPI_INT, d->comm);
+    /* The clock starts after this first collective: waiting here for the slowest rank
+       is the imbalance itself, not a cost of rebalancing. */
+    double t0 = step_seconds(s);
+    for (int k = 0, y = 0; k < P; k++) {
+        old_y0[k] = y;
+        y += old_rows[k];
+    }
+    MPI_Gatherv(s->row_work + 1, d->ny, MPI_DOUBLE, all_work, old_rows, old_y0, MPI_DOUBLE,
+                0, d->comm);
+    memset(s->row_work, 0, sizeof(double) * ((size_t)d->ny + 2));
+
+    int move = 0;
+    if (me == 0) {
+        double total = 0.0, busiest = 0.0;
+        for (int k = 0; k < P; k++) {
+            double w = 0.0;
+            for (int y = old_y0[k]; y < old_y0[k] + old_rows[k]; y++)
+                w += all_work[y];
+            total += w;
+            if (w > busiest) busiest = w;
+        }
+        if (total > 0.0 && busiest > REBALANCE_MIN_GAIN * total / P) {
+            cut_rows(all_work, gny, P, new_rows);
+            for (int k = 0; k < P; k++)
+                if (new_rows[k] != old_rows[k]) move = 1;
+        }
+    }
+    MPI_Bcast(&move, 1, MPI_INT, 0, d->comm);
+    if (move) {
+        MPI_Bcast(new_rows, P, MPI_INT, 0, d->comm);
+        for (int k = 0, y = 0; k < P; k++) {
+            new_y0[k] = y;
+            y += new_rows[k];
+        }
+
+        /* A row travels as its state (nx bytes) followed by its fuel and elevation
+           (stride floats each, border columns included), so nothing has to be generated
+           again. Rows this rank keeps are copied directly, not sent to itself. */
+        const int my_a = old_y0[me], my_b = my_a + old_rows[me];
+        const int new_a = new_y0[me], new_b = new_a + new_rows[me];
+        const size_t row_bytes = (size_t)nx + 2 * sizeof(float) * (size_t)stride;
+        int send_rows = 0, recv_rows = 0;
+        for (int j = 0; j < P; j++) {
+            int a = my_a > new_y0[j] ? my_a : new_y0[j];
+            int b = my_b < new_y0[j] + new_rows[j] ? my_b : new_y0[j] + new_rows[j];
+            scount[j] = (j != me && b > a) ? b - a : 0;
+            a = new_a > old_y0[j] ? new_a : old_y0[j];
+            b = new_b < old_y0[j] + old_rows[j] ? new_b : old_y0[j] + old_rows[j];
+            rcount[j] = (j != me && b > a) ? b - a : 0;
+            send_rows += scount[j];
+            recv_rows += rcount[j];
+        }
+        MPI_Datatype row_type;
+        MPI_Type_contiguous((int)row_bytes, MPI_UNSIGNED_CHAR, &row_type);
+        MPI_Type_commit(&row_type);
+        uint8_t *send = malloc((size_t)(send_rows > 0 ? send_rows : 1) * row_bytes);
+        uint8_t *recv = malloc((size_t)(recv_rows > 0 ? recv_rows : 1) * row_bytes);
+        if (!send || !recv)
+            MPI_Abort(d->comm, 1);
+        for (int j = 0, at = 0; j < P; j++) {
+            sdispl[j] = at;
+            if (scount[j] == 0) continue;
+            int a = my_a > new_y0[j] ? my_a : new_y0[j];
+            for (int g = a; g < a + scount[j]; g++, at++) {
+                uint8_t *row = send + (size_t)at * row_bytes;
+                size_t local = (size_t)(g - my_a + 1) * stride;
+                memcpy(row, s->old_state + local + 1, (size_t)nx);
+                memcpy(row + nx, s->fuel + local, sizeof(float) * (size_t)stride);
+                memcpy(row + nx + sizeof(float) * (size_t)stride, s->elev + local,
+                       sizeof(float) * (size_t)stride);
+            }
+        }
+        for (int j = 0, at = 0; j < P; j++) {
+            rdispl[j] = at;
+            at += rcount[j];
+        }
+        MPI_Alltoallv(send, scount, sdispl, row_type, recv, rcount, rdispl, row_type, d->comm);
+        MPI_Type_free(&row_type);
+
+        /* If the new block with its border rows does not fit into the window, move to a
+           new window around it and copy the rows this rank keeps; otherwise they stay. */
+        if (new_a - 1 < s->win_base || new_b > s->win_base + s->win_rows - 1) {
+            uint8_t *old_buf = s->buf_old, *new_buf = s->buf_new;
+            float *fuel_buf = s->buf_fuel, *elev_buf = s->buf_elev;
+            int base = s->win_base;
+            window_around(s, new_a, new_b, &s->win_base, &s->win_rows);
+            if (window_alloc(s, s->win_rows) != 0)
+                MPI_Abort(d->comm, 1);
+            int keep_a = my_a > new_a ? my_a : new_a, keep_b = my_b < new_b ? my_b : new_b;
+            for (int g = keep_a; g < keep_b; g++) {
+                size_t from = (size_t)(g - base) * stride, to = (size_t)(g - s->win_base) * stride;
+                memcpy(s->buf_old + to, old_buf + from, (size_t)stride);
+                memcpy(s->buf_fuel + to, fuel_buf + from, sizeof(float) * (size_t)stride);
+                memcpy(s->buf_elev + to, elev_buf + from, sizeof(float) * (size_t)stride);
+            }
+            free(old_buf);
+            free(new_buf);
+            free(fuel_buf);
+            free(elev_buf);
+        }
+        d->y0 = new_a;
+        d->ny = new_rows[me];
+        point_into_window(s);
+
+        /* the received rows go to their place in the window */
+        for (int j = 0; j < P; j++) {
+            if (rcount[j] == 0) continue;
+            int a = new_a > old_y0[j] ? new_a : old_y0[j];
+            for (int k = 0; k < rcount[j]; k++) {
+                const uint8_t *row = recv + (size_t)(rdispl[j] + k) * row_bytes;
+                size_t local = (size_t)(a + k - new_a + 1) * stride;
+                memcpy(s->old_state + local + 1, row, (size_t)nx);
+                memcpy(s->fuel + local, row + nx, sizeof(float) * (size_t)stride);
+                memcpy(s->elev + local, row + nx + sizeof(float) * (size_t)stride,
+                       sizeof(float) * (size_t)stride);
+            }
+        }
+        free(send);
+        free(recv);
+        free(s->row_work);
+        s->row_work = calloc((size_t)d->ny + 2, sizeof(double));
+        if (!s->row_work)
+            MPI_Abort(d->comm, 1);
+
+        /* Border rows of fuel and elevation from the new neighbours. At the edge of the
+           grid there is no neighbour (MPI_PROC_NULL) and they stay 0, as landscape_fill
+           leaves them. */
+        float *maps[2] = { s->fuel, s->elev };
+        for (int m = 0; m < 2; m++) {
+            float *f = maps[m];
+            MPI_Sendrecv(f + stride, stride, MPI_FLOAT, d->north, 11,
+                         f + (size_t)(d->ny + 1) * stride, stride, MPI_FLOAT, d->south, 11,
+                         d->comm, MPI_STATUS_IGNORE);
+            MPI_Sendrecv(f + (size_t)d->ny * stride, stride, MPI_FLOAT, d->south, 12,
+                         f, stride, MPI_FLOAT, d->north, 12, d->comm, MPI_STATUS_IGNORE);
+        }
+
+        /* the halo column type depends on the number of rows */
+        halo_free(&s->halo);
+        halo_init(&s->halo, d);
+
+        /* tile bookkeeping for the new rows: counted again in the next step */
+        free(s->tile_burning);
+        free(s->tile_burning_next);
+        free(s->tile_same);
+        free(s->tile_updated);
+        s->tiles_y = (d->ny + s->p.skip_tiles - 1) / s->p.skip_tiles;
+        size_t tiles = (size_t)s->tiles_x * (size_t)s->tiles_y;
+        s->tile_burning = calloc(tiles, sizeof(int));
+        s->tile_burning_next = calloc(tiles, sizeof(int));
+        s->tile_same = calloc(tiles, 1);         /* 0 = copy skipped tiles once */
+        s->tile_updated = calloc(tiles, 1);
+        if (!s->tile_burning || !s->tile_burning_next || !s->tile_same || !s->tile_updated)
+            MPI_Abort(d->comm, 1);
+        s->tiles_ready = 0;
+
+        long long moved = 0;                     /* rows that changed rank, same on every rank */
+        for (int k = 0; k < P; k++) {
+            int a = old_y0[k] > new_y0[k] ? old_y0[k] : new_y0[k];
+            int b = old_y0[k] + old_rows[k] < new_y0[k] + new_rows[k]
+                ? old_y0[k] + old_rows[k] : new_y0[k] + new_rows[k];
+            moved += new_rows[k] - (b > a ? b - a : 0);
+        }
+        s->rows_moved += moved;
+        s->rebalances++;
+    }
+
+    free(old_rows); free(old_y0); free(new_rows); free(new_y0);
+    free(scount); free(sdispl); free(rcount); free(rdispl);
+    free(all_work);
+    s->t_rebalance += step_seconds(s) - t0;
+}
+#endif
+
 void sim_step(Sim *s)
 {
     s->step++;
@@ -405,6 +705,13 @@ void sim_step(Sim *s)
     uint8_t *tmp = s->old_state;
     s->old_state = s->new_state;
     s->new_state = tmp;
+    tmp = s->buf_old;
+    s->buf_old = s->buf_new;
+    s->buf_new = tmp;
+#ifdef USE_MPI
+    if (s->p.rebalance > 0 && s->d.size > 1 && s->step % s->p.rebalance == 0)
+        rebalance(s);
+#endif
 }
 
 int sim_steps_done(const Sim *s)
@@ -418,6 +725,16 @@ void sim_reset_times(Sim *s)
     s->t_compute = 0.0;
     s->t_post = s->t_wait = s->t_interior = s->t_boundary = 0.0;
     s->tiles_updated = s->tiles_total = 0;
+    s->rebalances = s->rows_moved = 0;
+    s->t_rebalance = 0.0;
+}
+
+void sim_rebalance_stats(const Sim *s, long long *rebalances, long long *rows_moved,
+                         double *t_rebalance)
+{
+    *rebalances = s->rebalances;
+    *rows_moved = s->rows_moved;
+    *t_rebalance = s->t_rebalance;
 }
 
 void sim_tile_counts(const Sim *s, long long *updated, long long *total)

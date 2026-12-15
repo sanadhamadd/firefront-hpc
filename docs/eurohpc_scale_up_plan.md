@@ -1,6 +1,6 @@
 # EuroHPC scale-up plan
 
-Draft by Sanad, 1–2 pages for the final PDF. Every measured number comes from `results/tables/` (cited in comments); every other number is an assumption and is marked as one. The GPU part stays open until the E10 CUDA runs exist; do not fill it with estimates.
+Draft by Sanad, 1–2 pages for the final PDF. Every measured number comes from `results/tables/` (cited in comments); every other number is an assumption and is marked as one. The GPU paragraph says the CUDA version was not measured; if CUDA rows reach `results/tables/e10_summary.csv` before the freeze, replace it with the measured comparison, never with an estimate.
 
 <!-- per-core throughput: results/tables/e5_summary.csv, blocks, 1 node, 32 ranks: cells_per_s 9.99e9 -> 312 MCUPS per core -->
 <!-- serial: E1 median 81.95 s -> 319 MCUPS (8192^2 x 390 timed steps) -->
@@ -25,7 +25,7 @@ Draft by Sanad, 1–2 pages for the final PDF. Every measured number comes from 
 | Steps per simulation | 2,000 (a fire moves at most one cell per step, so up to 50 km) | assumption |
 | Cell updates per simulation | 1.6 × 10¹² | cells × steps |
 
-**Measured throughput.** On our cluster one core performs **312 million cell updates per second** in the MPI version (32 ranks, blocks, one node, efficiency 0.98), the same as the serial code (319 million). Throughput is the same for every grid size from 2048² to 16384² (E6), because the kernel is limited by computation, not memory bandwidth. So it should carry over to a larger grid. Assuming the same speed per core on MareNostrum 5 and 90 % efficiency on a full 112-core node (we measured 0.98 on 32 cores; the rest is an assumption to be checked), one node performs 3.1 × 10¹⁰ updates per second.
+**Measured throughput.** On our cluster one core performs **312 million cell updates per second** in the MPI version (32 ranks, blocks, one node, efficiency 0.98), the same as the serial code (319 million). Throughput stays at 7,800–8,200 million updates per second on 32 cores for every grid size from 2048² to 16384² (E6), so the kernel is not limited by memory bandwidth at 32 cores and the speed should carry over to a larger grid. We could not confirm this with hardware counters, because `perf` was not available on the nodes (job 43105). Assuming the same speed per core on MareNostrum 5 and 90 % efficiency on a full 112-core node (we measured 0.98 on 32 cores; the rest is an assumption to be checked), one node performs 3.1 × 10¹⁰ updates per second.
 
 **How the work is laid out.** Our results decide the layout:
 - **One simulation per socket, MPI ranks inside it.** 8 GB fits easily on one node, so no simulation needs to cross nodes. Inside a node MPI with blocks scaled almost ideally (efficiency 0.94–1.01 up to 32 ranks, E5).
@@ -48,11 +48,13 @@ At 10 m resolution the work grows 15.6× (6.25× more cells, 2.5× more steps) a
 1. **Benchmark Access** (≈ 100 node-hours): build with the system's compilers and MPI, check the serial checksum, measure the speed per core and the scaling to 112 cores, test one 8 × 10⁸-cell simulation, and run the CUDA version on one H100 node. This replaces our assumptions with measured numbers.
 2. **Development or Regular Access**, depending on size: the one-month pilot (≈ 8,500 node-hours, or less with tile skipping), then a full season (≈ 34,000 node-hours without tile skipping).
 
-**GPU option.** *(Open until E10.)* If the CUDA version beats the best 32-core CPU run on the RTX 6000 Ada of our cluster, the accelerated partition is the better target: one H100 node would run four simulations at once. The estimate in GPU-node-hours is added once `results/tables/e10_summary.csv` has CUDA rows.
+**GPU option.** The OpenACC version on CPU cores ran the E1 problem in 13.13 s (E10), but the CUDA version was not measured on our cluster (§8), so we make no GPU estimate. The first Benchmark Access step is therefore one CUDA run on an H100 node: if it beats a 112-core CPU node, the accelerated partition is the better target, with four simulations per node at once.
+
+**Libraries at scale.** Our course code generates its own landscape and writes one checksum, which kept it small and testable. A production run would replace those parts with standard libraries: **GDAL** to read and reproject the real fuel and elevation rasters, **parallel HDF5** (or NetCDF-4) to write the burn-probability maps from all ranks into one file, **Zoltan** or **ParMETIS** for load balancing when a simulation spans many ranks (instead of our one-dimensional `--rebalance`), and **Random123**, a counter-based generator built on the same idea as our hash of (seed, cell, step), so results stay independent of the split. The spread rates themselves would come from the Rothermel model as implemented in the US Forest Service's **Behave** library, not from our simplified rule.
 
 **Risks.**
 - **Speed per core on another CPU** is assumed, not measured. Benchmark Access measures it first.
-- **Load imbalance with tile skipping:** with MPI the ranks that hold the fire do all the work (imbalance up to 3.2, E8). One simulation per socket with OpenMP tiles, which are handed out dynamically, avoids most of it.
+- **Load imbalance with tile skipping:** with MPI the ranks that hold the fire do all the work (imbalance up to 3.2, E8). One simulation per socket with OpenMP tiles, which are handed out dynamically, avoids most of it. For simulations that do span ranks, `--rebalance` moves the strip boundaries with the fire (E8b); it keeps the checksum, but we have not measured its gain on the cluster.
 - **Real data:** our landscape is synthetic. Real fuel maps and terrain (e.g. Copernicus land cover, IGN elevation) have to be prepared and split, and the model has to be calibrated against past fires before its maps mean anything.
 - **Output:** storing every simulation (0.8 GB of states each) would cost more than computing it, so each node adds its results into one burn-probability map. We did not measure output cost.
 

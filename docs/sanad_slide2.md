@@ -9,6 +9,7 @@
 - **MPI** across cores and nodes: grid split into strips or blocks (`MPI_Cart_create`), each rank owns its block plus a one-cell halo
 - **Halo exchange** every step in two phases: rows, then columns, so corners arrive without diagonal messages
 - **Hybrid:** threads inside each rank (E3), **GPU:** CUDA and OpenACC with the grid kept on the device (E10)
+- **Load balancing:** strip boundaries follow the fire (`--rebalance`), same checksum
 
 **Right column: what makes it trustworthy**
 - Random numbers from (seed, global cell, step): any split gives the **same checksum**
