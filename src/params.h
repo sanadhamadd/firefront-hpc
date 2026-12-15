@@ -26,6 +26,7 @@ typedef struct {
     int overlap;                /* 1 = overlap MPI halo exchange and computation */
     int verify_only;            /* print the checksum without collecting timings */
     int skip_tiles;             /* > 0: skip N x N tiles with no fire nearby (E8); 0 = update every cell */
+    int rebalance;              /* > 0: move the strip boundaries every N steps so each rank gets the same work; 0 = off */
 } Params;
 
 void params_defaults(Params *p);

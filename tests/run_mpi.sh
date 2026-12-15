@@ -65,6 +65,37 @@ for overlap in 0 1; do
     done
 done
 
+# --rebalance: moving the strip boundaries must not change the result. K = 1 moves them
+# almost every step, 7 and 50 less often; with overlap and with 2 threads per rank too.
+moved=0
+for args in "--nx 203 --ny 157 --steps 150 --ignitions 7" \
+            "--nx 512 --ny 512 --steps 150 --ignitions 16 --humidity 0.4" \
+            "--nx 300 --ny 64 --steps 200 --ignitions 5 --wind-dir 90 --wind-speed 10"; do
+    want=$(build/firefront_serial $args | checksum)
+    for np in 2 3 4 8; do
+        for k in 1 7 50; do
+            line=$($MPIRUN -np $np build/firefront_mpi $args --decomp strips --skip-tiles 8 --rebalance $k) || fail=1
+            got=$(echo "$line" | checksum)
+            if [ -z "$want" ] || [ "$got" != "$want" ]; then
+                echo "FAIL: $np ranks, rebalance $k, $args: $got, serial $want"; fail=1
+            fi
+            n=$(echo "$line" | grep '^RESULT' | sed 's/.* rebalances=\([0-9]*\).*/\1/')
+            [ "${n:-0}" -gt 0 ] && moved=1
+        done
+    done
+    for overlap in 0 1; do
+        got=$(OMP_NUM_THREADS=2 $MPIRUN -np 3 build/firefront_mpi $args --decomp strips --skip-tiles 8 --rebalance 5 --overlap $overlap | checksum) || fail=1
+        [ "$got" = "$want" ] || { echo "FAIL: 3 ranks x 2 threads, rebalance 5, overlap $overlap, $args: $got, serial $want"; fail=1; }
+    done
+done
+if [ $moved -eq 1 ]; then
+    echo "ok:   --rebalance on 2, 3, 4 and 8 ranks gives the serial checksum, and the boundaries did move"
+else
+    echo "FAIL: --rebalance never moved a boundary"; fail=1
+fi
+n=$($MPIRUN -np 2 build/firefront_mpi --nx 64 --ny 64 --steps 5 --decomp blocks --skip-tiles 8 --rebalance 5 2>&1 | grep -c 'needs --decomp strips')
+if [ "$n" = "1" ]; then echo "ok:   --rebalance with blocks is refused"; else echo "FAIL: --rebalance with blocks not refused"; fail=1; fi
+
 # snapshot: the picture rank 0 puts together must be the same file as the serial one
 tmp=$(mktemp -d)
 args="--nx 403 --ny 301 --steps 150 --ignitions 9"

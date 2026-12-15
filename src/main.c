@@ -258,6 +258,13 @@ int main(int argc, char **argv)
     double tiles_updated, tiles_total, ignored;
     max_and_sum((double)tiles_updated_mine, &ignored, &tiles_updated);
     max_and_sum((double)tiles_total_mine, &ignored, &tiles_total);
+#ifdef USE_MPI
+    /* --rebalance: the counts are the same on every rank, the time is the largest */
+    long long rebalances, rows_moved;
+    double t_rebalance_mine, t_rebalance;
+    sim_rebalance_stats(sim, &rebalances, &rows_moved, &t_rebalance_mine);
+    max_and_sum(t_rebalance_mine, &t_rebalance, &ignored);
+#endif
 
     /* how much longer the slowest rank computes than the average one (1 = even) */
     double imbalance = (t_compute_sum > 0.0) ? t_compute / (t_compute_sum / ranks) : 1.0;
@@ -292,6 +299,12 @@ int main(int argc, char **argv)
         /* E8: tile edge (0 = off) and the share of tile updates that were computed */
         printf(" skip_tiles=%d active_tiles=%.4f", p.skip_tiles,
                tiles_total > 0.0 ? tiles_updated / tiles_total : 1.0);
+#ifdef USE_MPI
+        /* load balancing: steps between rebalances (0 = off), how often the boundaries moved
+           in the timed steps, the rows that changed rank, and the time this took */
+        printf(" rebalance=%d rebalances=%lld rows_moved=%lld t_rebalance=%.4f",
+               p.rebalance, rebalances, rows_moved, t_rebalance);
+#endif
 #if defined(USE_CUDA) || defined(USE_ACC)
         {
             double t_kernel, t_with_copies;
